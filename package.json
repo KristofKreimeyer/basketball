@@ -1,0 +1,15 @@
+{
+  "name": "basketball-manager",
+  "version": "0.0.1",
+  "description": "Online Basketball Manager - MVP",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20260804.1",
+    "tsx": "^4.23.5",
+    "typescript": "^5.6.0",
+    "wrangler": "^4.118.0"
+  }
+}
