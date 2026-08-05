@@ -5,6 +5,7 @@ import type { MatchEvent } from "../domain/match.js";
 import type { MatchStatus } from "../domain/enums.js";
 import type { PlayerId } from "../domain/ids.js";
 import { generateMatchSetup, rosterFromSetup } from "../game/teamgen.js";
+import { PERIOD_SECONDS } from "../engine/constants.js";
 import type { ServerMessage, ClientMessage } from "./protocol.js";
 
 export interface Env {
@@ -14,8 +15,24 @@ export interface Env {
 
 /** Real-time between playback ticks. */
 const TICK_MS = 400;
-/** Fixed playback speed (game-seconds per real second). Not client-configurable. */
-const GAME_SPEED = 5;
+/**
+ * Fixed playback speed (game-seconds per real second). At 1, the game clock runs
+ * in real time: 40 game-minutes of regulation play back in 40 real minutes.
+ * Not client-configurable.
+ */
+const GAME_SPEED = 1;
+/**
+ * Real-time breaks inserted when the game clock reaches a period boundary. During
+ * a break the game clock is held at the boundary, so playback pauses. FIBA: a
+ * 2-minute break between quarters and a 15-minute break at half time.
+ */
+const QUARTER_BREAK_SECONDS = 2 * 60;
+const HALFTIME_BREAK_SECONDS = 15 * 60;
+const BREAKS: { atGameSecond: number; realSeconds: number; label: string }[] = [
+  { atGameSecond: PERIOD_SECONDS * 1, realSeconds: QUARTER_BREAK_SECONDS, label: "Viertelpause" }, // after Q1
+  { atGameSecond: PERIOD_SECONDS * 2, realSeconds: HALFTIME_BREAK_SECONDS, label: "Halbzeitpause" }, // half time
+  { atGameSecond: PERIOD_SECONDS * 3, realSeconds: QUARTER_BREAK_SECONDS, label: "Viertelpause" }, // after Q3
+];
 /** How many recent ticker lines a late joiner receives / history we retain. */
 const HISTORY_LIMIT = 200;
 
@@ -31,6 +48,8 @@ export class MatchRoom extends DurableObject<Env> {
   private setup: SimSetup | null = null;
   private history: MatchEvent[] = [];
   private interventions: LoggedIntervention[] = [];
+  /** Whether a period break is currently in progress (drives the break banner). */
+  private breakActive = false;
 
   // --- HTTP -----------------------------------------------------------------
 
@@ -89,12 +108,13 @@ export class MatchRoom extends DurableObject<Env> {
     const speed = (await this.ctx.storage.get<number>("speed")) ?? 12;
 
     if (status === "scheduled") {
-      this.send(ws, { type: "catchup", events: [], scoreHome: 0, scoreAway: 0, clockSeconds: 0, status });
+      this.send(ws, { type: "catchup", events: [], scoreHome: 0, scoreAway: 0, clockSeconds: 0, status, breakRemaining: 0 });
       return;
     }
 
     await this.ensureSim();
     const roster = rosterFromSetup(this.setup!);
+    const breakRemaining = status === "live" ? (await this.playbackState()).breakRemaining : 0;
     this.send(ws, { type: "init", matchId: String(this.setup!.matchId), home: roster.home, away: roster.away, speed });
     this.send(ws, {
       type: "catchup",
@@ -103,6 +123,7 @@ export class MatchRoom extends DurableObject<Env> {
       scoreAway: this.sim!.scoreAway,
       clockSeconds: Math.round(this.sim!.clock),
       status,
+      breakRemaining,
     });
   }
 
@@ -112,8 +133,20 @@ export class MatchRoom extends DurableObject<Env> {
     if ((await this.ctx.storage.get<MatchStatus>("status")) !== "live") return;
     await this.ensureSim();
 
-    const target = await this.currentGameClock();
-    this.advance(target, /* replayLog */ false, /* broadcast */ true);
+    const state = await this.playbackState();
+    this.advance(state.gameClock, /* replayLog */ false, /* broadcast */ true);
+
+    // Authoritatively drive the break banner: while paused at a boundary the game
+    // clock is held there, so a value-based heuristic can't tell "paused" from
+    // "playing" (the sim clock overshoots the boundary). Broadcast the exact
+    // remaining time each tick, then a single remaining=0 when it ends.
+    if (state.break) {
+      this.breakActive = true;
+      this.broadcast({ type: "break", remaining: state.breakRemaining, atGameSecond: state.break.atGameSecond, label: state.break.label });
+    } else if (this.breakActive) {
+      this.breakActive = false;
+      this.broadcast({ type: "break", remaining: 0, atGameSecond: 0, label: "" });
+    }
 
     if (this.sim!.done) {
       await this.ctx.storage.put({ status: "finished" satisfies MatchStatus });
@@ -213,9 +246,36 @@ export class MatchRoom extends DurableObject<Env> {
   }
 
   private async currentGameClock(): Promise<number> {
+    return (await this.playbackState()).gameClock;
+  }
+
+  /**
+   * Map real elapsed time to the current game clock, subtracting the real-time
+   * breaks between periods. During a break the game clock holds at the boundary
+   * (so the sim/playback pauses); `breakRemaining` is the real seconds left in
+   * that break, or 0 when play is running.
+   */
+  private async playbackState(): Promise<{
+    gameClock: number;
+    breakRemaining: number;
+    break: (typeof BREAKS)[number] | null;
+  }> {
     const startAt = (await this.ctx.storage.get<number>("startAt")) ?? Date.now();
-    const speed = (await this.ctx.storage.get<number>("speed")) ?? 12;
-    return ((Date.now() - startAt) / 1000) * speed;
+    const speed = (await this.ctx.storage.get<number>("speed")) ?? GAME_SPEED;
+    let remaining = (Date.now() - startAt) / 1000;
+    let prevBoundary = 0;
+    for (const brk of BREAKS) {
+      const segReal = (brk.atGameSecond - prevBoundary) / speed;
+      if (remaining < segReal) return { gameClock: prevBoundary + remaining * speed, breakRemaining: 0, break: null };
+      remaining -= segReal;
+      if (remaining < brk.realSeconds) {
+        return { gameClock: brk.atGameSecond, breakRemaining: brk.realSeconds - remaining, break: brk };
+      }
+      remaining -= brk.realSeconds;
+      prevBoundary = brk.atGameSecond;
+    }
+    // Final quarter and any overtime run in real time with no further breaks.
+    return { gameClock: prevBoundary + remaining * speed, breakRemaining: 0, break: null };
   }
 
   // --- WebSocket housekeeping ----------------------------------------------

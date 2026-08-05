@@ -24,12 +24,31 @@ export interface CatchupMessage {
   scoreAway: number;
   clockSeconds: number;
   status: MatchStatus;
+  /**
+   * If playback is currently paused in a period break, the real seconds left in
+   * that break; otherwise 0. Lets a late joiner render an exact break countdown.
+   */
+  breakRemaining: number;
 }
 
 /** A single live event as its game-clock moment arrives. */
 export interface EventMessage {
   type: "event";
   event: MatchEvent;
+}
+
+/**
+ * Sent while playback is paused in a period break (and once with remaining=0 when
+ * it ends). The client renders an exact countdown from `remaining`.
+ */
+export interface BreakMessage {
+  type: "break";
+  /** Real seconds left in the break; 0 signals the break is over. */
+  remaining: number;
+  /** Which period boundary (game-seconds: 600/1200/1800). */
+  atGameSecond: number;
+  /** Human label, e.g. "Halbzeitpause". */
+  label: string;
 }
 
 /** Terminal message when playback finishes. */
@@ -39,7 +58,7 @@ export interface DoneMessage {
   scoreAway: number;
 }
 
-export type ServerMessage = InitMessage | CatchupMessage | EventMessage | DoneMessage;
+export type ServerMessage = InitMessage | CatchupMessage | EventMessage | BreakMessage | DoneMessage;
 
 // --- Client → server (manager controls) -------------------------------------
 

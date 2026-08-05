@@ -1,524 +1,1116 @@
 <!doctype html>
 <html lang="de">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Basketball Manager — Liveticker</title>
-  <style>
-    :root { color-scheme: dark; }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0; font-family: system-ui, sans-serif; background: #0f1216; color: #e7ecf2;
-      display: flex; flex-direction: column; min-height: 100vh;
-    }
-    header { padding: 12px 16px; background: #161b22; border-bottom: 1px solid #232a33; }
-    .score { display: flex; align-items: center; justify-content: center; gap: 20px; font-size: 28px; font-weight: 700; }
-    .score .home { color: #4c8dff; }
-    .score .away { color: #ff5c6c; }
-    .score .pts { font-variant-numeric: tabular-nums; min-width: 2ch; text-align: center; }
-    .clock { text-align: center; color: #8b97a7; font-size: 14px; margin-top: 4px; font-variant-numeric: tabular-nums; }
-    .controls { display: flex; gap: 8px; justify-content: center; margin-top: 10px; flex-wrap: wrap; }
-    .controls input { width: 90px; background: #0f1216; border: 1px solid #2a323d; color: #e7ecf2; padding: 6px 8px; border-radius: 6px; }
-    .controls button { background: #4c8dff; color: #08101f; border: 0; padding: 6px 14px; border-radius: 6px; font-weight: 700; cursor: pointer; }
-    .controls label { font-size: 12px; color: #8b97a7; align-self: center; }
-    main { flex: 1; display: grid; grid-template-columns: 1fr 340px; gap: 12px; padding: 12px; }
-    @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
-    .court-wrap { background: #161b22; border: 1px solid #232a33; border-radius: 10px; padding: 10px; }
-    canvas { width: 100%; height: auto; display: block; border-radius: 6px; }
-    .ticker { background: #161b22; border: 1px solid #232a33; border-radius: 10px; padding: 8px; overflow-y: auto; max-height: 70vh; }
-    .ticker h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: #8b97a7; margin: 4px 6px 8px; }
-    .line { padding: 6px 8px; border-bottom: 1px solid #1d232c; font-size: 13px; line-height: 1.35; }
-    .line .t { color: #6b7787; font-variant-numeric: tabular-nums; margin-right: 6px; }
-    .line.made { color: #d7ffe0; }
-    .line.big { color: #ffe08a; font-weight: 600; }
-    .line.def { color: #ffc2c9; }
-    .status { text-align: center; color: #8b97a7; font-size: 13px; padding: 6px; }
-    .coach { margin-top: 10px; border-top: 1px solid #232a33; padding-top: 10px; display: grid; gap: 8px; }
-    .coach .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
-    .coach label { font-size: 12px; color: #8b97a7; }
-    .coach select { background: #0f1216; border: 1px solid #2a323d; color: #e7ecf2; padding: 5px 6px; border-radius: 6px; }
-    .coach button { background: #2f9e5e; color: #05130a; border: 0; padding: 5px 12px; border-radius: 6px; font-weight: 700; cursor: pointer; }
-    .coach h3 { margin: 0; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: #8b97a7; }
-  </style>
-</head>
-<body>
-  <header>
-    <div class="score">
-      <span class="home" id="homeName">Heim</span>
-      <span class="pts" id="homePts">0</span>
-      <span style="color:#6b7787">:</span>
-      <span class="pts" id="awayPts">0</span>
-      <span class="away" id="awayName">Gast</span>
-    </div>
-    <div class="clock" id="clock">Q1 · 10:00</div>
-    <div class="controls">
-      <label>Seed</label><input id="seed" type="number" value="42" />
-      <button id="startBtn">Spiel starten</button>
-      <label>Ansicht</label>
-      <select id="viewMode">
-        <option value="full">Jeder Spielzug</option>
-        <option value="highlights">Nur Highlights</option>
-        <option value="ticker">Nur Ticker</option>
-      </select>
-    </div>
-    <div class="status" id="status">Nicht verbunden</div>
-  </header>
-  <main>
-    <div class="court-wrap">
-      <canvas id="court" width="846" height="450"></canvas>
-      <div class="coach">
-        <div class="row">
-          <h3>Coaching</h3>
-          <label>Team</label>
-          <select id="ctrlSide"><option value="0">Heim</option><option value="1">Gast</option></select>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Basketball Manager — Liveticker</title>
+    <style>
+      :root {
+        color-scheme: dark;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        font-family: system-ui, sans-serif;
+        background: #0f1216;
+        color: #e7ecf2;
+        display: flex;
+        flex-direction: column;
+        min-height: 100vh;
+      }
+      header {
+        padding: 12px 16px;
+        background: #161b22;
+        border-bottom: 1px solid #232a33;
+      }
+      .score {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 20px;
+        font-size: 28px;
+        font-weight: 700;
+      }
+      .score .home {
+        color: #4c8dff;
+      }
+      .score .away {
+        color: #ff5c6c;
+      }
+      .score .pts {
+        font-variant-numeric: tabular-nums;
+        min-width: 2ch;
+        text-align: center;
+      }
+      .clock {
+        text-align: center;
+        color: #8b97a7;
+        font-size: 14px;
+        margin-top: 4px;
+        font-variant-numeric: tabular-nums;
+      }
+      .arrow {
+        text-align: center;
+        font-size: 12px;
+        color: #8b97a7;
+        margin-top: 2px;
+      }
+      .shotclock {
+        display: flex;
+        align-items: baseline;
+        justify-content: center;
+        gap: 6px;
+        margin-top: 4px;
+      }
+      .shotclock[hidden] {
+        display: none;
+      }
+      .shotclock .sc-label {
+        font-size: 11px;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: #8b97a7;
+      }
+      .shotclock .sc-val {
+        font-size: 20px;
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+        color: #ff9f1c;
+        min-width: 2ch;
+        text-align: center;
+      }
+      .shotclock.low .sc-val {
+        color: #ff5c6c;
+      }
+      .arrow b {
+        font-size: 14px;
+      }
+      .controls {
+        display: flex;
+        gap: 8px;
+        justify-content: center;
+        margin-top: 10px;
+        flex-wrap: wrap;
+      }
+      .controls input {
+        width: 90px;
+        background: #0f1216;
+        border: 1px solid #2a323d;
+        color: #e7ecf2;
+        padding: 6px 8px;
+        border-radius: 6px;
+      }
+      .controls button {
+        background: #4c8dff;
+        color: #08101f;
+        border: 0;
+        padding: 6px 14px;
+        border-radius: 6px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+      .controls label {
+        font-size: 12px;
+        color: #8b97a7;
+        align-self: center;
+      }
+      main {
+        flex: 1;
+        display: grid;
+        grid-template-columns: 1fr 340px;
+        gap: 12px;
+        padding: 12px;
+      }
+      @media (max-width: 860px) {
+        main {
+          grid-template-columns: 1fr;
+        }
+      }
+      .court-wrap {
+        background: #161b22;
+        border: 1px solid #232a33;
+        border-radius: 10px;
+        padding: 10px;
+      }
+      .court-area {
+        position: relative;
+      }
+      canvas {
+        width: 100%;
+        height: auto;
+        display: block;
+        border-radius: 6px;
+      }
+      .break-banner {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        border-radius: 6px;
+        background: rgba(11, 15, 20, 0.86);
+        backdrop-filter: blur(2px);
+        z-index: 5;
+      }
+      .break-banner[hidden] {
+        display: none;
+      }
+      .break-banner .bl {
+        font-size: 14px;
+        text-transform: uppercase;
+        letter-spacing: 0.1em;
+        color: #8b97a7;
+      }
+      .break-banner .bc {
+        font-size: 56px;
+        font-weight: 700;
+        line-height: 1;
+        color: #ffcf33;
+        font-variant-numeric: tabular-nums;
+      }
+      .break-banner .bs {
+        font-size: 12px;
+        color: #6b7787;
+      }
+      .ticker {
+        background: #161b22;
+        border: 1px solid #232a33;
+        border-radius: 10px;
+        padding: 8px;
+        overflow-y: auto;
+        max-height: 70vh;
+      }
+      .ticker h2 {
+        font-size: 13px;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: #8b97a7;
+        margin: 4px 6px 8px;
+      }
+      .line {
+        padding: 6px 8px;
+        border-bottom: 1px solid #1d232c;
+        font-size: 13px;
+        line-height: 1.35;
+      }
+      .line .t {
+        color: #6b7787;
+        font-variant-numeric: tabular-nums;
+        margin-right: 6px;
+      }
+      .line.made {
+        color: #d7ffe0;
+      }
+      .line.big {
+        color: #ffe08a;
+        font-weight: 600;
+      }
+      .line.def {
+        color: #ffc2c9;
+      }
+      .status {
+        text-align: center;
+        color: #8b97a7;
+        font-size: 13px;
+        padding: 6px;
+      }
+      .coach {
+        margin-top: 10px;
+        border-top: 1px solid #232a33;
+        padding-top: 10px;
+        display: grid;
+        gap: 8px;
+      }
+      .coach .row {
+        display: flex;
+        gap: 6px;
+        align-items: center;
+        flex-wrap: wrap;
+      }
+      .coach label {
+        font-size: 12px;
+        color: #8b97a7;
+      }
+      .coach select {
+        background: #0f1216;
+        border: 1px solid #2a323d;
+        color: #e7ecf2;
+        padding: 5px 6px;
+        border-radius: 6px;
+      }
+      .coach button {
+        background: #2f9e5e;
+        color: #05130a;
+        border: 0;
+        padding: 5px 12px;
+        border-radius: 6px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+      .coach h3 {
+        margin: 0;
+        font-size: 12px;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: #8b97a7;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="score">
+        <span class="home" id="homeName">Heim</span>
+        <span class="pts" id="homePts">0</span>
+        <span style="color: #6b7787">:</span>
+        <span class="pts" id="awayPts">0</span>
+        <span class="away" id="awayName">Gast</span>
+      </div>
+      <div class="clock" id="clock">Q1 · 10:00</div>
+      <div class="shotclock" id="shotClock" hidden>
+        <span class="sc-label">Wurfuhr</span>
+        <span class="sc-val" id="shotClockVal">24</span>
+      </div>
+      <div class="arrow" id="arrow">Ballpfeil: —</div>
+      <div class="controls">
+        <label>Seed</label><input id="seed" type="number" value="42" />
+        <button id="startBtn">Spiel starten</button>
+        <label>Ansicht</label>
+        <select id="viewMode">
+          <option value="full">Jeder Spielzug</option>
+          <option value="highlights">Nur Highlights</option>
+          <option value="ticker">Nur Ticker</option>
+        </select>
+      </div>
+      <div class="status" id="status">Nicht verbunden</div>
+    </header>
+    <main>
+      <div class="court-wrap">
+        <div class="court-area">
+          <canvas id="court" width="846" height="450"></canvas>
+          <div class="break-banner" id="breakBanner" hidden>
+            <div class="bl" id="breakLabel">Viertelpause</div>
+            <div class="bc" id="breakCountdown">2:00</div>
+            <div class="bs">Weiter geht's in Kürze</div>
+          </div>
         </div>
-        <div class="row">
-          <label>Angriff</label>
-          <select id="ctrlOff">
-            <option value="balanced">Ausgeglichen</option>
-            <option value="fast_break">Fastbreak</option>
-            <option value="half_court">Halbfeld</option>
-            <option value="three_heavy">Dreier-lastig</option>
-          </select>
-          <label>Spielzug</label>
-          <select id="ctrlPlay">
-            <option value="auto">Auto (passend zur Defense)</option>
-            <option value="give_and_go">Give &amp; Go (vs Mann)</option>
-            <option value="pick_and_roll">Pick &amp; Roll (vs Mann)</option>
-            <option value="screen_away">Flare Screen (vs Mann)</option>
-            <option value="high_low">High-Low (vs Zone)</option>
-            <option value="overload_kickout">Overload &amp; Kick-Out (vs Zone)</option>
-          </select>
-          <label>Verteidigung</label>
-          <select id="ctrlDef">
-            <option value="man">Manndeckung</option>
-            <option value="zone">Zone</option>
-            <option value="press">Pressing</option>
-          </select>
-          <select id="ctrlZone" style="display:none">
-            <option value="2-3">2-3</option>
-            <option value="3-2">3-2</option>
-            <option value="1-2-2">1-2-2</option>
-            <option value="2-1-2">2-1-2</option>
-            <option value="1-3-1">1-3-1</option>
-          </select>
-          <button id="tacticsBtn">Taktik übernehmen</button>
-        </div>
-        <div class="row">
-          <label>Wechsel</label>
-          <select id="ctrlOut"></select>
-          <span style="color:#6b7787">→</span>
-          <select id="ctrlIn"></select>
-          <button id="subBtn">Wechseln</button>
-        </div>
-        <div class="row">
-          <label>Auszeit</label>
-          <button id="timeoutBtn">Auszeit nehmen</button>
+        <div class="coach">
+          <div class="row">
+            <h3>Coaching</h3>
+            <label>Team</label>
+            <select id="ctrlSide">
+              <option value="0">Heim</option>
+              <option value="1">Gast</option>
+            </select>
+          </div>
+          <div class="row">
+            <label>Angriff</label>
+            <select id="ctrlOff">
+              <option value="balanced">Ausgeglichen</option>
+              <option value="fast_break">Fastbreak</option>
+              <option value="half_court">Halbfeld</option>
+              <option value="three_heavy">Dreier-lastig</option>
+            </select>
+            <label>Spielzug</label>
+            <select id="ctrlPlay">
+              <option value="auto">Auto (passend zur Defense)</option>
+              <option value="give_and_go">Give &amp; Go (vs Mann)</option>
+              <option value="pick_and_roll">Pick &amp; Roll (vs Mann)</option>
+              <option value="screen_away">Flare Screen (vs Mann)</option>
+              <option value="high_low">High-Low (vs Zone)</option>
+              <option value="overload_kickout">
+                Overload &amp; Kick-Out (vs Zone)
+              </option>
+            </select>
+            <label>Verteidigung</label>
+            <select id="ctrlDef">
+              <option value="man">Manndeckung</option>
+              <option value="zone">Zone</option>
+              <option value="press">Pressing</option>
+            </select>
+            <select id="ctrlZone" style="display: none">
+              <option value="2-3">2-3</option>
+              <option value="3-2">3-2</option>
+              <option value="1-2-2">1-2-2</option>
+              <option value="2-1-2">2-1-2</option>
+              <option value="1-3-1">1-3-1</option>
+            </select>
+            <button id="tacticsBtn">Taktik übernehmen</button>
+          </div>
+          <div class="row">
+            <label>Wechsel</label>
+            <select id="ctrlOut"></select>
+            <span style="color: #6b7787">→</span>
+            <select id="ctrlIn"></select>
+            <button id="subBtn">Wechseln</button>
+          </div>
+          <div class="row">
+            <label>Auszeit</label>
+            <button id="timeoutBtn">Auszeit nehmen</button>
+          </div>
         </div>
       </div>
-    </div>
-    <div class="ticker"><h2>Liveticker</h2><div id="lines"></div></div>
-  </main>
+      <div class="ticker">
+        <h2>Liveticker</h2>
+        <div id="lines"></div>
+      </div>
+    </main>
 
-  <script type="module">
-    const room = (location.hash.slice(1) || "demo");
-    const $ = (id) => document.getElementById(id);
-    const canvas = $("court"), ctx = canvas.getContext("2d");
+    <script type="module">
+      const room = location.hash.slice(1) || "demo";
+      const $ = (id) => document.getElementById(id);
+      const canvas = $("court"),
+        ctx = canvas.getContext("2d");
 
-    // --- State -------------------------------------------------------------
-    let roster = new Map();          // playerId -> { name, side }
-    const sidePlayers = [[], []];    // [homePlayers, awayPlayers] with {id,name,position}
-    const anim = new Map();          // playerId -> eased pos { px,py, sx,sy, tx,ty, t0, dur }
-    let onCourtIds = new Set();      // players in the latest snapshot (exactly 10)
-    let ball = { px: .5, py: .5, sx: .5, sy: .5, tx: .5, ty: .5, t0: 0, dur: 300, holder: null };
-    let shot = { active: false, sx: 0, sy: 0, ex: 0, ey: 0, t0: 0, dur: 460, made: false };
-    let speed = 12;                  // game-seconds per real second (from init)
-    const PLAYBACK_BUFFER_MS = 450;  // small buffer so bursts can be re-spaced by game clock
-    let snapQueue = [];              // paced playback: { kind, clock, ev }
-    let anchor = null;               // { game, wall } mapping game-clock → wall-clock
-    let clockGame = 0;               // smoothly displayed elapsed game-seconds
-    let clockLatest = 0;             // newest event clock seen (target the display eases toward)
-    let lastFrame = 0;
-    let names = { home: "Heim", away: "Gast" };
-    let viewMode = "full";           // full | highlights | ticker
-    let prevLead = 0;                // score diff before current event (highlight detection)
-    // Movement runs at a constant speed → duration scales with distance, so an
-    // end-to-end sprint is quick (~450ms) and short shuffles are near-instant.
-    const SPEED = 0.0019;            // normalized court units per ms
-    const MOVE_MIN = 110, MOVE_MAX = 560;
-    const durFor = (x0, y0, x1, y1, fast = 1) =>
-      Math.min(MOVE_MAX, Math.max(MOVE_MIN, Math.hypot(x1 - x0, y1 - y0) / (SPEED * fast)));
-    const smooth = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));  // smoothstep
-    const nowMs = () => performance.now();
-
-    function setRoster(home, away) {
-      roster = new Map();
-      for (const p of home.players) roster.set(p.id, { name: p.name, side: "home" });
-      for (const p of away.players) roster.set(p.id, { name: p.name, side: "away" });
-      sidePlayers[0] = home.players; sidePlayers[1] = away.players;
-      names = { home: home.city, away: away.city };
-      $("homeName").textContent = home.city;
-      $("awayName").textContent = away.city;
-      fillSubSelects();
-    }
-
-    function fillSubSelects() {
-      const side = Number($("ctrlSide").value) || 0;
-      const players = sidePlayers[side] || [];
-      // Roster order is 5 starters then 7 bench (see teamgen).
-      const opts = players.map((p, i) =>
-        `<option value="${p.id}">${i < 5 ? "▶" : "•"} ${p.position} ${p.name}</option>`).join("");
-      $("ctrlOut").innerHTML = opts;
-      $("ctrlIn").innerHTML = opts;
-      $("ctrlOut").selectedIndex = 0;   // default: a starter out
-      $("ctrlIn").selectedIndex = 5;    // default: a bench player in
-    }
-
-    // glideMs: 0 = snap instantly (state sync); >0 = ease over that time (fills the
-    // gap to the next keyframe → continuous motion); undefined = distance-based.
-    function applySnapshot(snap, glideMs) {
-      if (!snap) return;
-      const t = nowMs();
-      const instant = glideMs === 0;
-      onCourtIds = new Set(snap.positions.map((p) => p.playerId));
-      for (const { playerId, pos } of snap.positions) {
-        let a = anim.get(playerId);
-        if (!a || instant) {
-          a = { px: pos.x, py: pos.y, sx: pos.x, sy: pos.y, tx: pos.x, ty: pos.y, t0: t, dur: 1 };
-          anim.set(playerId, a);
-        } else {
-          a.dur = glideMs != null ? Math.max(60, Math.min(900, glideMs)) : durFor(a.px, a.py, pos.x, pos.y);
-          a.sx = a.px; a.sy = a.py; a.tx = pos.x; a.ty = pos.y; a.t0 = t;
-        }
-      }
-      ball.holder = snap.ballHolder;
-      const h = ball.holder && anim.get(ball.holder);
-      if (h) {
-        ball.dur = glideMs != null && !instant ? Math.max(60, Math.min(900, glideMs)) : durFor(ball.px, ball.py, h.tx, h.ty, 1.6);
-        ball.sx = ball.px; ball.sy = ball.py; ball.tx = h.tx; ball.ty = h.ty; ball.t0 = t; // ball moves from where it is to the new holder
-        if (instant) { ball.px = h.tx; ball.py = h.ty; }
-      }
-    }
-
-    // Launch the ball on an arc from the shooter to the rim.
-    function triggerShot(ev) {
-      const info = roster.get(ev.playerId); if (!info) return;
-      const a = anim.get(ev.playerId);
-      shot.sx = a ? a.tx : 0.5;
-      shot.sy = a ? a.ty : 0.5;
-      shot.ex = info.side === "home" ? 0.94 : 0.06; // the rim being attacked
-      shot.ey = 0.5;
-      shot.made = ev.type === "shot_made";
-      shot.t0 = nowMs();
-      shot.dur = 460;
-      shot.active = true;
-      ball.holder = null; // ball has left the shooter's hands
-    }
-
-    function pushLine(ev) {
-      const cls = ev.type === "shot_made" ? (ev.points === 3 ? "big" : "made")
-        : (ev.type === "steal" || ev.type === "block") ? "def" : "";
-      const div = document.createElement("div");
-      div.className = "line " + cls;
-      div.innerHTML = `<span class="t">${fmtClock(ev)}</span>${escapeHtml(ev.text)}`;
-      const box = $("lines");
-      box.prepend(div);
-      while (box.children.length > 120) box.lastChild.remove();
-    }
-
-    // A "highlight" is a scoring/turnover swing worth showing on its own.
-    function isHighlight(ev) {
-      switch (ev.type) {
-        case "steal": case "block": case "timeout": case "substitution":
-        case "period_end": case "game_end": return true;
-        case "shot_made": {
-          const lead = ev.scoreHome - ev.scoreAway;
-          const leadChanged = (lead > 0 && prevLead <= 0) || (lead < 0 && prevLead >= 0);
-          return ev.points === 3 || leadChanged;
-        }
-        default: return false;
-      }
-    }
-
-    // paced = true (live): animation is queued and released on the game clock.
-    // paced = false (catch-up): sync the court instantly, no queue.
-    function applyEvent(ev, paced = true) {
-      const isPlay = ev.type === "play";
-      const hl = isHighlight(ev);
-
-      if (!isPlay) {
-        $("homePts").textContent = ev.scoreHome;
-        $("awayPts").textContent = ev.scoreAway;
-      }
-      // Track the newest game time; the displayed clock eases toward it smoothly.
-      if (typeof ev.clockSeconds === "number") clockLatest = Math.max(clockLatest, ev.clockSeconds);
-      if (!paced) clockGame = clockLatest; // catch-up: jump straight to current time
-
-      const animate = viewMode !== "ticker" && ev.snapshot && (viewMode === "full" || hl);
-      const isShot = viewMode !== "ticker" && (ev.type === "shot_made" || ev.type === "shot_missed");
-      if (paced) {
-        if (animate) snapQueue.push({ kind: "snapshot", clock: ev.clockSeconds, ev });
-        if (isShot) snapQueue.push({ kind: "shot", clock: ev.clockSeconds, ev });
-      } else if (animate) {
-        applySnapshot(ev.snapshot, 0); // instant state sync
-      }
-
-      // Ticker line: skip play + noisy events; in highlights mode keep only highlights.
-      if (!isPlay) {
-        const noisy = ev.type === "rebound" || ev.type === "free_throw";
-        if (!noisy && (viewMode !== "highlights" || hl)) pushLine(ev);
-        prevLead = ev.scoreHome - ev.scoreAway;
-      }
-    }
-
-    // Release queued snapshots paced by their game-clock timestamps, easing each
-    // over the gap to the next one → the whole possession plays out continuously.
-    function pumpQueue() {
-      if (snapQueue.length === 0) { anchor = null; return; }
-      const now = nowMs();
-      if (!anchor) anchor = { game: snapQueue[0].clock, wall: now + PLAYBACK_BUFFER_MS };
-
-      let playGame = anchor.game + ((now - anchor.wall) * speed) / 1000;
-      // Only catch up if the queue is genuinely backed up (never during normal buffering).
-      if (snapQueue.length > 40) {
-        const newest = snapQueue[snapQueue.length - 1].clock;
-        anchor = { game: newest - 2, wall: now };
-        playGame = newest - 2;
-      }
-
-      while (snapQueue.length && snapQueue[0].clock <= playGame) {
-        const item = snapQueue.shift();
-        if (item.kind === "shot") { triggerShot(item.ev); continue; }
-        const nextClock = snapQueue.length ? snapQueue[0].clock : null;
-        const gapMs = nextClock != null ? ((nextClock - item.clock) * 1000) / speed : 260;
-        applySnapshot(item.ev.snapshot, gapMs);
-      }
-    }
-
-    function fmtClock(ev) {
-      const p = ev.period, sec = ev.clockSeconds;
-      const inP = p <= 4 ? sec - (p - 1) * 600 : sec - 2400 - (p - 5) * 300;
-      const remain = Math.max(0, (p <= 4 ? 600 : 300) - inP);
-      const m = Math.floor(remain / 60), s = Math.floor(remain % 60);
-      const label = p <= 4 ? "Q" + p : "OT" + (p - 4);
-      return `${label} · ${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
-    }
-
-    // Same, but from a continuous elapsed game-second value (for the running clock).
-    function fmtClockGame(g) {
-      const p = g < 2400 ? Math.floor(g / 600) + 1 : 4 + Math.floor((g - 2400) / 300) + 1;
-      const inP = p <= 4 ? g - (p - 1) * 600 : g - 2400 - (p - 5) * 300;
-      const remain = Math.max(0, (p <= 4 ? 600 : 300) - inP);
-      const m = Math.floor(remain / 60), s = Math.floor(remain % 60);
-      const label = p <= 4 ? "Q" + p : "OT" + (p - 4);
-      return `${label} · ${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
-    }
-
-    function escapeHtml(s) { const d = document.createElement("div"); d.textContent = s; return d.innerHTML; }
-
-    // --- Rendering ---------------------------------------------------------
-    // --- Real NBA court geometry (feet), fitted into the canvas -------------
-    // Court 94 x 50 ft. Lane 16 wide x 19 long, FT circle r=6, three-point arc
-    // r=23.75 from rim (rim center 5.25 ft from baseline), corners 22 ft (3 ft
-    // off each sideline), backboard 4 ft in.
-    const FT = { L: 94, W: 50, lane: 16, laneLen: 19, ftR: 6, tpR: 23.75, rim: 5.25, board: 4, corner: 22, restrict: 4 };
-    const geo = (() => {
-      const M = 12;
-      const scale = Math.min((canvas.width - 2 * M) / FT.L, (canvas.height - 2 * M) / FT.W);
-      const courtW = FT.L * scale, courtH = FT.W * scale;
-      const ox = (canvas.width - courtW) / 2, oy = (canvas.height - courtH) / 2;
-      return { scale, courtW, courtH, ox, oy,
-        fx: (ft) => ox + ft * scale, fy: (ft) => oy + ft * scale, s: (ft) => ft * scale };
-    })();
-
-    function toCanvas(pos) {
-      // Player normalized coords map onto the drawn court rectangle.
-      return { X: geo.ox + pos.x * geo.courtW, Y: geo.oy + pos.y * geo.courtH };
-    }
-
-    function drawCourt() {
-      const { fx, fy, s } = geo;
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      ctx.fillStyle = "#2c1c10"; ctx.fillRect(0, 0, canvas.width, canvas.height);
-      ctx.strokeStyle = "#c8734a"; ctx.lineWidth = 2;
-      // boundary
-      ctx.strokeRect(fx(0), fy(0), s(FT.L), s(FT.W));
-      // halfcourt line + center circle (12 ft diameter → r 6)
-      ctx.beginPath(); ctx.moveTo(fx(FT.L / 2), fy(0)); ctx.lineTo(fx(FT.L / 2), fy(FT.W)); ctx.stroke();
-      ctx.beginPath(); ctx.arc(fx(FT.L / 2), fy(FT.W / 2), s(6), 0, Math.PI * 2); ctx.stroke();
-      ctx.beginPath(); ctx.arc(fx(FT.L / 2), fy(FT.W / 2), s(2), 0, Math.PI * 2); ctx.stroke();
-      drawHalf(1, 0);          // left basket
-      drawHalf(-1, FT.L);      // right basket
-    }
-
-    // One half in feet. `d` = +1 (basket at left baseline) / -1 (right); `base` = baseline x in ft.
-    function drawHalf(d, base) {
-      const { fx, fy, s } = geo;
-      const cyF = FT.W / 2;
-      const rimF = base + d * FT.rim;
-      const at = (tf) => base + d * tf;           // depth-from-baseline (ft) → x (ft)
-
-      // three-point corner distance from center, then where the arc meets it
-      const halfCorner = FT.corner;               // 22 ft: corner three half-width
-      const dx = Math.sqrt(FT.tpR * FT.tpR - halfCorner * halfCorner); // 8.95 ft
-      const arcMeetX = rimF + d * dx;
-      const aTop = Math.atan2((cyF - halfCorner) - cyF, arcMeetX - rimF);
-      const aBot = Math.atan2((cyF + halfCorner) - cyF, arcMeetX - rimF);
-
-      // three-point line: corner straights + arc
-      ctx.beginPath();
-      ctx.moveTo(fx(base), fy(cyF - halfCorner)); ctx.lineTo(fx(arcMeetX), fy(cyF - halfCorner));
-      ctx.moveTo(fx(base), fy(cyF + halfCorner)); ctx.lineTo(fx(arcMeetX), fy(cyF + halfCorner));
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(fx(rimF), fy(cyF), s(FT.tpR), aTop, aBot, d < 0);
-      ctx.stroke();
-
-      // paint / the zone (lane 16 wide, 19 long) with shaded fill
-      const y1 = cyF - FT.lane / 2, x1 = at(0), x2 = at(FT.laneLen);
-      ctx.save(); ctx.fillStyle = "rgba(150,85,45,0.4)";
-      ctx.fillRect(fx(Math.min(x1, x2)), fy(y1), Math.abs(s(FT.laneLen)), s(FT.lane));
-      ctx.restore();
-      ctx.strokeRect(fx(Math.min(x1, x2)), fy(y1), Math.abs(s(FT.laneLen)), s(FT.lane));
-
-      // free-throw line (inner edge of the paint) + free-throw circle
-      ctx.beginPath(); ctx.arc(fx(at(FT.laneLen)), fy(cyF), s(FT.ftR), 0, Math.PI * 2); ctx.stroke();
-
-      // restricted-area arc (4 ft) under the rim, opening into the court
-      ctx.beginPath();
-      ctx.arc(fx(rimF), fy(cyF), s(FT.restrict), d > 0 ? -Math.PI / 2 : Math.PI / 2, d > 0 ? Math.PI / 2 : (3 * Math.PI) / 2, d < 0);
-      ctx.stroke();
-
-      // backboard (4 ft in, 6 ft wide) + rim
-      ctx.beginPath(); ctx.moveTo(fx(at(FT.board)), fy(cyF - 3)); ctx.lineTo(fx(at(FT.board)), fy(cyF + 3)); ctx.stroke();
-      ctx.beginPath(); ctx.arc(fx(rimF), fy(cyF), s(0.75), 0, Math.PI * 2); ctx.stroke();
-    }
-
-    function render() {
-      requestAnimationFrame(render);
-      const t = nowMs();
-
-      // Smoothly advance the displayed game clock toward the latest event time,
-      // rate-limited to `speed` → it counts down continuously instead of jumping.
-      if (lastFrame) clockGame = Math.min(clockLatest, clockGame + ((t - lastFrame) / 1000) * speed);
-      lastFrame = t;
-      $("clock").textContent = fmtClockGame(clockGame);
-
-      if (viewMode === "ticker") return;           // no court in ticker-only mode
-      pumpQueue();                                  // release paced snapshots due by now
-
-      // Constant-speed smoothstep easing (per-mover duration set by distance).
-      for (const a of anim.values()) {
-        const k = smooth((t - a.t0) / a.dur);
-        a.px = a.sx + (a.tx - a.sx) * k;
-        a.py = a.sy + (a.ty - a.sy) * k;
-      }
-      if (!shot.active) {
-        const bk = smooth((t - ball.t0) / ball.dur);
-        ball.px = ball.sx + (ball.tx - ball.sx) * bk;
-        ball.py = ball.sy + (ball.ty - ball.sy) * bk;
-      }
-
-      drawCourt();
-      for (const [id, a] of anim) {
-        if (!onCourtIds.has(id)) continue;         // only the current five per team
-        const info = roster.get(id); if (!info) continue;
-        const { X, Y } = toCanvas({ x: a.px, y: a.py });
-        ctx.beginPath(); ctx.arc(X, Y, 11, 0, Math.PI * 2);
-        ctx.fillStyle = info.side === "home" ? "#4c8dff" : "#ff5c6c";
-        ctx.fill();
-        if (ball.holder === id) { ctx.lineWidth = 3; ctx.strokeStyle = "#ffcf33"; ctx.stroke(); }
-        ctx.fillStyle = "#0b0f14"; ctx.font = "9px system-ui"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-        ctx.fillText((info.name || "").slice(0, 3), X, Y);
-      }
-      // ball in flight toward the rim (parabolic arc), else with its holder
-      if (shot.active) {
-        const p = (t - shot.t0) / shot.dur;
-        if (p >= 1) {
-          shot.active = false;                       // land at the rim
-          ball.px = shot.ex; ball.py = shot.ey; ball.sx = shot.ex; ball.sy = shot.ey; ball.tx = shot.ex; ball.ty = shot.ey;
-        } else {
-          const x = shot.sx + (shot.ex - shot.sx) * p;
-          const y = shot.sy + (shot.ey - shot.sy) * p;
-          const { X, Y } = toCanvas({ x, y });
-          const lift = Math.sin(Math.PI * p) * 48;   // arc height in px
-          ctx.beginPath(); ctx.arc(X, Y - lift, 5, 0, Math.PI * 2);
-          ctx.fillStyle = "#ff9f1c"; ctx.fill();
-        }
-      } else if (ball.holder && onCourtIds.has(ball.holder)) {
-        const { X, Y } = toCanvas({ x: ball.px, y: ball.py });
-        ctx.beginPath(); ctx.arc(X, Y - 14, 5, 0, Math.PI * 2);
-        ctx.fillStyle = "#ff9f1c"; ctx.fill();
-      }
-    }
-    drawCourt(); requestAnimationFrame(render);
-
-    // --- WebSocket ---------------------------------------------------------
-    let ws;
-    function connect() {
-      const proto = location.protocol === "https:" ? "wss" : "ws";
-      ws = new WebSocket(`${proto}://${location.host}/api/match/${room}/ws`);
-      ws.onopen = () => ($("status").textContent = "Verbunden — Raum: " + room);
-      ws.onclose = () => { $("status").textContent = "Verbindung getrennt — reconnect…"; setTimeout(connect, 1500); };
-      ws.onmessage = (e) => {
-        const msg = JSON.parse(e.data);
-        if (msg.type === "init") { setRoster(msg.home, msg.away); if (msg.speed) speed = msg.speed; }
-        else if (msg.type === "catchup") {
-          $("lines").innerHTML = "";
-          $("homePts").textContent = msg.scoreHome; $("awayPts").textContent = msg.scoreAway;
-          snapQueue = []; anchor = null; clockLatest = 0; clockGame = 0;
-          for (const ev of msg.events) applyEvent(ev, false); // sync instantly, don't replay the animation
-          clockGame = clockLatest;
-          $("status").textContent = msg.status === "live" ? "Live" : msg.status === "finished" ? "Beendet" : "Bereit";
-        }
-        else if (msg.type === "event") applyEvent(msg.event);
-        else if (msg.type === "done") $("status").textContent = `Endstand ${msg.scoreHome}:${msg.scoreAway}`;
+      // --- State -------------------------------------------------------------
+      let roster = new Map(); // playerId -> { name, side }
+      const sidePlayers = [[], []]; // [homePlayers, awayPlayers] with {id,name,position}
+      const anim = new Map(); // playerId -> eased pos { px,py, sx,sy, tx,ty, t0, dur }
+      let onCourtIds = new Set(); // players in the latest snapshot (exactly 10)
+      let ball = {
+        px: 0.5,
+        py: 0.5,
+        sx: 0.5,
+        sy: 0.5,
+        tx: 0.5,
+        ty: 0.5,
+        t0: 0,
+        dur: 300,
+        holder: null,
+        loose: false,
       };
-    }
-    connect();
+      let shot = {
+        active: false,
+        sx: 0,
+        sy: 0,
+        ex: 0,
+        ey: 0,
+        t0: 0,
+        dur: 460,
+        made: false,
+        retargeted: false,
+      };
+      let speed = 6; // game-seconds per real second (from init)
+      const PLAYBACK_BUFFER_MS = 450; // small buffer so bursts can be re-spaced by game clock
+      let snapQueue = []; // paced playback: { kind, clock, ev }
+      let anchor = null; // { game, wall } mapping game-clock → wall-clock
+      let flyAfterTip = false; // force-animate the ball's flight to the tip winner (even in highlights)
+      let clockGame = 0; // smoothly displayed elapsed game-seconds
+      let shotClockRemaining = null; // seconds on the visible shot clock, null = off
+      let clockLatest = 0; // newest event clock seen (target the display eases toward)
+      let lastFrame = 0;
+      let names = { home: "Heim", away: "Gast" };
+      let viewMode = "full"; // full | highlights | ticker
+      let prevLead = 0; // score diff before current event (highlight detection)
+      // Real-time period breaks (must match the server's MatchRoom BREAKS). The
+      // server holds the game clock at each boundary, so the newest event clock
+      // freezes there — we detect that and run a local countdown for the break.
+      const BREAKS = [
+        { at: 600, real: 120, label: "Viertelpause" }, // after Q1
+        { at: 1200, real: 900, label: "Halbzeitpause" }, // half time
+        { at: 1800, real: 120, label: "Viertelpause" }, // after Q3
+      ];
+      let breakState = null; // { at, endWall, label } while paused at a boundary
+      // Movement runs at a constant speed → duration scales with distance, so an
+      // end-to-end sprint is quick (~450ms) and short shuffles are near-instant.
+      const SPEED = 0.0019; // normalized court units per ms
+      const MOVE_MIN = 110,
+        MOVE_MAX = 560;
+      const durFor = (x0, y0, x1, y1, fast = 1) =>
+        Math.min(
+          MOVE_MAX,
+          Math.max(MOVE_MIN, Math.hypot(x1 - x0, y1 - y0) / (SPEED * fast)),
+        );
+      const smooth = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t)); // smoothstep
+      const nowMs = () => performance.now();
 
-    $("startBtn").onclick = async () => {
-      const seed = Number($("seed").value) || 42;
-      $("lines").innerHTML = ""; anim.clear(); shot.active = false; snapQueue = []; anchor = null; clockLatest = 0; clockGame = 0;
-      await fetch(`/api/match/${room}/start`, {
-        method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ seed }),
-      });
-      $("status").textContent = "Spiel gestartet…";
-    };
+      function setRoster(home, away) {
+        roster = new Map();
+        for (const p of home.players)
+          roster.set(p.id, { name: p.name, side: "home" });
+        for (const p of away.players)
+          roster.set(p.id, { name: p.name, side: "away" });
+        sidePlayers[0] = home.players;
+        sidePlayers[1] = away.players;
+        names = { home: home.city, away: away.city };
+        $("homeName").textContent = home.city;
+        $("awayName").textContent = away.city;
+        fillSubSelects();
+      }
 
-    // --- Coaching controls -------------------------------------------------
-    function sendControl(obj) {
-      if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj));
-    }
-    $("ctrlSide").onchange = fillSubSelects;
-    // Zone shape is only meaningful for a zone defense.
-    $("ctrlDef").onchange = () => {
-      $("ctrlZone").style.display = $("ctrlDef").value === "zone" ? "" : "none";
-    };
-    $("tacticsBtn").onclick = () => {
-      const defense = $("ctrlDef").value;
-      sendControl({
-        type: "tactics",
-        side: Number($("ctrlSide").value) || 0,
-        offense: $("ctrlOff").value,
-        offensivePlay: $("ctrlPlay").value,
-        defense,
-        ...(defense === "zone" ? { zoneFormation: $("ctrlZone").value } : {}),
-      });
-    };
-    $("subBtn").onclick = () => {
-      const outId = $("ctrlOut").value, inId = $("ctrlIn").value;
-      if (!outId || !inId || outId === inId) return;
-      sendControl({ type: "sub", side: Number($("ctrlSide").value) || 0, inId, outId });
-    };
-    $("timeoutBtn").onclick = () => sendControl({ type: "timeout", side: Number($("ctrlSide").value) || 0 });
+      function fillSubSelects() {
+        const side = Number($("ctrlSide").value) || 0;
+        const players = sidePlayers[side] || [];
+        // Roster order is 5 starters then 7 bench (see teamgen).
+        const opts = players
+          .map(
+            (p, i) =>
+              `<option value="${p.id}">${i < 5 ? "▶" : "•"} ${p.position} ${p.name}</option>`,
+          )
+          .join("");
+        $("ctrlOut").innerHTML = opts;
+        $("ctrlIn").innerHTML = opts;
+        $("ctrlOut").selectedIndex = 0; // default: a starter out
+        $("ctrlIn").selectedIndex = 5; // default: a bench player in
+      }
 
-    $("viewMode").onchange = () => {
-      viewMode = $("viewMode").value;
-      canvas.style.display = viewMode === "ticker" ? "none" : "";
-      if (viewMode === "ticker") { snapQueue = []; anchor = null; }
-    };
-  </script>
-</body>
+      // glideMs: 0 = snap instantly (state sync); >0 = ease over that time (fills the
+      // gap to the next keyframe → continuous motion); undefined = distance-based.
+      function applySnapshot(snap, glideMs) {
+        if (!snap) return;
+        const t = nowMs();
+        const instant = glideMs === 0;
+        // Sync the visible shot clock (null = not running: tip-off / free throws).
+        shotClockRemaining =
+          typeof snap.shotClock === "number" ? snap.shotClock : null;
+        onCourtIds = new Set(snap.positions.map((p) => p.playerId));
+        for (const { playerId, pos } of snap.positions) {
+          let a = anim.get(playerId);
+          if (!a || instant) {
+            a = {
+              px: pos.x,
+              py: pos.y,
+              sx: pos.x,
+              sy: pos.y,
+              tx: pos.x,
+              ty: pos.y,
+              t0: t,
+              dur: 1,
+            };
+            anim.set(playerId, a);
+          } else {
+            a.dur =
+              glideMs != null
+                ? Math.max(60, Math.min(900, glideMs))
+                : durFor(a.px, a.py, pos.x, pos.y);
+            a.sx = a.px;
+            a.sy = a.py;
+            a.tx = pos.x;
+            a.ty = pos.y;
+            a.t0 = t;
+          }
+        }
+        if (snap.ballAt) {
+          // Loose ball at a fixed spot (jump-ball toss at the center circle).
+          ball.holder = null;
+          ball.loose = true;
+          ball.dur = instant
+            ? 1
+            : durFor(ball.px, ball.py, snap.ballAt.x, snap.ballAt.y);
+          ball.sx = ball.px;
+          ball.sy = ball.py;
+          ball.tx = snap.ballAt.x;
+          ball.ty = snap.ballAt.y;
+          ball.t0 = t;
+          if (instant) {
+            ball.px = snap.ballAt.x;
+            ball.py = snap.ballAt.y;
+          }
+        } else {
+          ball.holder = snap.ballHolder;
+          const h = ball.holder && anim.get(ball.holder);
+          if (h) {
+            ball.loose = false; // a player now controls the ball
+            ball.dur =
+              glideMs != null && !instant
+                ? Math.max(60, Math.min(900, glideMs))
+                : durFor(ball.px, ball.py, h.tx, h.ty, 1.6);
+            ball.sx = ball.px;
+            ball.sy = ball.py;
+            ball.tx = h.tx;
+            ball.ty = h.ty;
+            ball.t0 = t; // ball moves from where it is to the new holder
+            if (instant) {
+              ball.px = h.tx;
+              ball.py = h.ty;
+            }
+            if (shot.active) shot.retargeted = true; // a rebounder/thief grabbed it mid-flight → hand off after landing
+          }
+        }
+      }
+
+      // Launch the ball on an arc from the shooter to the rim.
+      function triggerShot(ev) {
+        const info = roster.get(ev.playerId);
+        if (!info) return;
+        const a = anim.get(ev.playerId);
+        shot.sx = a ? a.tx : 0.5;
+        shot.sy = a ? a.ty : 0.5;
+        shot.ex = info.side === "home" ? 0.94 : 0.06; // the rim being attacked
+        shot.ey = 0.5;
+        shot.made = ev.type === "shot_made";
+        shot.t0 = nowMs();
+        shot.dur = 460;
+        shot.active = true;
+        shot.retargeted = false;
+        ball.holder = null;
+        ball.loose = false; // ball has left the shooter's hands
+      }
+
+      function pushLine(ev) {
+        const cls =
+          ev.type === "shot_made"
+            ? ev.points === 3
+              ? "big"
+              : "made"
+            : ev.type === "steal" || ev.type === "block"
+              ? "def"
+              : "";
+        const div = document.createElement("div");
+        div.className = "line " + cls;
+        div.innerHTML = `<span class="t">${fmtClock(ev)}</span>${escapeHtml(ev.text)}`;
+        const box = $("lines");
+        box.prepend(div);
+        while (box.children.length > 120) box.lastChild.remove();
+      }
+
+      // A "highlight" is a scoring/turnover swing worth showing on its own.
+      function isHighlight(ev) {
+        switch (ev.type) {
+          case "tip_off":
+          case "steal":
+          case "block":
+          case "timeout":
+          case "substitution":
+          case "period_end":
+          case "game_end":
+            return true;
+          case "shot_made": {
+            const lead = ev.scoreHome - ev.scoreAway;
+            const leadChanged =
+              (lead > 0 && prevLead <= 0) || (lead < 0 && prevLead >= 0);
+            return ev.points === 3 || leadChanged;
+          }
+          default:
+            return false;
+        }
+      }
+
+      // paced = true (live): animation is queued and released on the game clock.
+      // paced = false (catch-up): sync the court instantly, no queue.
+      function applyEvent(ev, paced = true) {
+        const isPlay = ev.type === "play";
+        const hl = isHighlight(ev);
+
+        if (!isPlay) {
+          $("homePts").textContent = ev.scoreHome;
+          $("awayPts").textContent = ev.scoreAway;
+        }
+        // Track the newest game time; the displayed clock eases toward it smoothly.
+        if (typeof ev.clockSeconds === "number")
+          clockLatest = Math.max(clockLatest, ev.clockSeconds);
+        if (!paced) clockGame = clockLatest; // catch-up: jump straight to current time
+        if (ev.possessionArrow === 0 || ev.possessionArrow === 1)
+          updateArrow(ev.possessionArrow);
+
+        // After a jump ball, force-animate the ball's flight to the tip winner
+        // (the next keyframe carrying a ballHolder) even in highlights mode.
+        const forceAnim =
+          flyAfterTip && !!(ev.snapshot && ev.snapshot.ballHolder);
+        const animate =
+          viewMode !== "ticker" &&
+          ev.snapshot &&
+          (viewMode === "full" || hl || forceAnim);
+        const isShot =
+          viewMode !== "ticker" &&
+          (ev.type === "shot_made" ||
+            ev.type === "shot_missed" ||
+            ev.type === "free_throw");
+        if (paced) {
+          if (animate)
+            snapQueue.push({ kind: "snapshot", clock: ev.clockSeconds, ev });
+          if (isShot)
+            snapQueue.push({ kind: "shot", clock: ev.clockSeconds, ev });
+        } else if (animate) {
+          applySnapshot(ev.snapshot, 0); // instant state sync
+        }
+        if (animate) {
+          if (ev.type === "tip_off")
+            flyAfterTip = true; // arm the flight-to-winner
+          else if (forceAnim) flyAfterTip = false; // it has been queued
+        }
+
+        // Ticker line: skip play + noisy events; in highlights mode keep only highlights.
+        if (!isPlay) {
+          const noisy = ev.type === "rebound" || ev.type === "free_throw";
+          if (!noisy && (viewMode !== "highlights" || hl)) pushLine(ev);
+          prevLead = ev.scoreHome - ev.scoreAway;
+        }
+      }
+
+      // Release queued snapshots paced by their game-clock timestamps, easing each
+      // over the gap to the next one → the whole possession plays out continuously.
+      function pumpQueue() {
+        if (snapQueue.length === 0) {
+          anchor = null;
+          return;
+        }
+        const now = nowMs();
+        if (!anchor)
+          anchor = { game: snapQueue[0].clock, wall: now + PLAYBACK_BUFFER_MS };
+
+        let playGame = anchor.game + ((now - anchor.wall) * speed) / 1000;
+        // Only catch up if the queue is genuinely backed up (never during normal buffering).
+        if (snapQueue.length > 40) {
+          const newest = snapQueue[snapQueue.length - 1].clock;
+          anchor = { game: newest - 2, wall: now };
+          playGame = newest - 2;
+        }
+
+        while (snapQueue.length && snapQueue[0].clock <= playGame) {
+          const item = snapQueue.shift();
+          if (item.kind === "shot") {
+            triggerShot(item.ev);
+            continue;
+          }
+          const nextClock = snapQueue.length ? snapQueue[0].clock : null;
+          const gapMs =
+            nextClock != null ? ((nextClock - item.clock) * 1000) / speed : 260;
+          applySnapshot(item.ev.snapshot, gapMs);
+        }
+      }
+
+      function fmtClock(ev) {
+        const p = ev.period,
+          sec = ev.clockSeconds;
+        const inP = p <= 4 ? sec - (p - 1) * 600 : sec - 2400 - (p - 5) * 300;
+        const remain = Math.max(0, (p <= 4 ? 600 : 300) - inP);
+        const m = Math.floor(remain / 60),
+          s = Math.floor(remain % 60);
+        const label = p <= 4 ? "Q" + p : "V" + (p - 4); // V = Verlängerung
+        return `${label} · ${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+      }
+
+      // Same, but from a continuous elapsed game-second value (for the running clock).
+      function fmtClockGame(g) {
+        const p =
+          g < 2400
+            ? Math.floor(g / 600) + 1
+            : 4 + Math.floor((g - 2400) / 300) + 1;
+        const inP = p <= 4 ? g - (p - 1) * 600 : g - 2400 - (p - 5) * 300;
+        const remain = Math.max(0, (p <= 4 ? 600 : 300) - inP);
+        const m = Math.floor(remain / 60),
+          s = Math.floor(remain % 60);
+        const label = p <= 4 ? "Q" + p : "V" + (p - 4); // V = Verlängerung
+        return `${label} · ${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+      }
+
+      // Render the period-break countdown from the authoritative breakState (seeded
+      // by the server's "break" message / catchup breakRemaining). Ticking down per
+      // frame from endWall keeps it smooth between the server's ~0.4s updates.
+      function updateBreak(t) {
+        const banner = $("breakBanner");
+        if (breakState) {
+          const remain = Math.max(
+            0,
+            Math.ceil((breakState.endWall - t) / 1000),
+          );
+          const m = Math.floor(remain / 60),
+            s = remain % 60;
+          $("breakLabel").textContent = breakState.label;
+          $("breakCountdown").textContent =
+            `${m}:${String(s).padStart(2, "0")}`;
+          banner.hidden = false;
+        } else if (!banner.hidden) {
+          banner.hidden = true;
+        }
+      }
+
+      // Tick the visible shot clock down by the game-seconds elapsed this frame and
+      // render it. Hidden when off (dead ball), during a break, or in ticker mode.
+      function updateShotClock(dGame) {
+        const el = $("shotClock");
+        if (shotClockRemaining == null || breakState || viewMode === "ticker") {
+          el.hidden = true;
+          return;
+        }
+        shotClockRemaining = Math.max(0, shotClockRemaining - dGame);
+        $("shotClockVal").textContent = Math.ceil(shotClockRemaining);
+        el.classList.toggle("low", shotClockRemaining <= 5);
+        el.hidden = false;
+      }
+
+      // Look up a break label by its game-second boundary (nearest, since the sim
+      // clock overshoots the exact boundary).
+      function breakLabelFor(clock) {
+        return BREAKS.reduce((a, c) =>
+          Math.abs(c.at - clock) < Math.abs(a.at - clock) ? c : a,
+        ).label;
+      }
+
+      function escapeHtml(s) {
+        const d = document.createElement("div");
+        d.textContent = s;
+        return d.innerHTML;
+      }
+
+      // Alternating-possession arrow indicator (points to the team that gets the next AP).
+      function updateArrow(side) {
+        const el = $("arrow");
+        el.innerHTML =
+          side === 0
+            ? `Ballpfeil <b style="color:#4c8dff">◄ ${escapeHtml(names.home)}</b>`
+            : `<b style="color:#ff5c6c">${escapeHtml(names.away)} ►</b> Ballpfeil`;
+      }
+
+      // --- Rendering ---------------------------------------------------------
+      // --- Real NBA court geometry (feet), fitted into the canvas -------------
+      // Court 94 x 50 ft. Lane 16 wide x 19 long, FT circle r=6, three-point arc
+      // r=23.75 from rim (rim center 5.25 ft from baseline), corners 22 ft (3 ft
+      // off each sideline), backboard 4 ft in.
+      const FT = {
+        L: 94,
+        W: 50,
+        lane: 16,
+        laneLen: 19,
+        ftR: 6,
+        tpR: 23.75,
+        rim: 5.25,
+        board: 4,
+        corner: 22,
+        restrict: 4,
+      };
+      const geo = (() => {
+        const M = 12;
+        const scale = Math.min(
+          (canvas.width - 2 * M) / FT.L,
+          (canvas.height - 2 * M) / FT.W,
+        );
+        const courtW = FT.L * scale,
+          courtH = FT.W * scale;
+        const ox = (canvas.width - courtW) / 2,
+          oy = (canvas.height - courtH) / 2;
+        return {
+          scale,
+          courtW,
+          courtH,
+          ox,
+          oy,
+          fx: (ft) => ox + ft * scale,
+          fy: (ft) => oy + ft * scale,
+          s: (ft) => ft * scale,
+        };
+      })();
+
+      function toCanvas(pos) {
+        // Player normalized coords map onto the drawn court rectangle.
+        return {
+          X: geo.ox + pos.x * geo.courtW,
+          Y: geo.oy + pos.y * geo.courtH,
+        };
+      }
+
+      function drawCourt() {
+        const { fx, fy, s } = geo;
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = "#2c1c10";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.strokeStyle = "#c8734a";
+        ctx.lineWidth = 2;
+        // boundary
+        ctx.strokeRect(fx(0), fy(0), s(FT.L), s(FT.W));
+        // halfcourt line + center circle (12 ft diameter → r 6)
+        ctx.beginPath();
+        ctx.moveTo(fx(FT.L / 2), fy(0));
+        ctx.lineTo(fx(FT.L / 2), fy(FT.W));
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(fx(FT.L / 2), fy(FT.W / 2), s(6), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(fx(FT.L / 2), fy(FT.W / 2), s(2), 0, Math.PI * 2);
+        ctx.stroke();
+        drawHalf(1, 0); // left basket
+        drawHalf(-1, FT.L); // right basket
+      }
+
+      // One half in feet. `d` = +1 (basket at left baseline) / -1 (right); `base` = baseline x in ft.
+      function drawHalf(d, base) {
+        const { fx, fy, s } = geo;
+        const cyF = FT.W / 2;
+        const rimF = base + d * FT.rim;
+        const at = (tf) => base + d * tf; // depth-from-baseline (ft) → x (ft)
+
+        // three-point corner distance from center, then where the arc meets it
+        const halfCorner = FT.corner; // 22 ft: corner three half-width
+        const dx = Math.sqrt(FT.tpR * FT.tpR - halfCorner * halfCorner); // 8.95 ft
+        const arcMeetX = rimF + d * dx;
+        const aTop = Math.atan2(cyF - halfCorner - cyF, arcMeetX - rimF);
+        const aBot = Math.atan2(cyF + halfCorner - cyF, arcMeetX - rimF);
+
+        // three-point line: corner straights + arc
+        ctx.beginPath();
+        ctx.moveTo(fx(base), fy(cyF - halfCorner));
+        ctx.lineTo(fx(arcMeetX), fy(cyF - halfCorner));
+        ctx.moveTo(fx(base), fy(cyF + halfCorner));
+        ctx.lineTo(fx(arcMeetX), fy(cyF + halfCorner));
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(fx(rimF), fy(cyF), s(FT.tpR), aTop, aBot, d < 0);
+        ctx.stroke();
+
+        // paint / the zone (lane 16 wide, 19 long) with shaded fill
+        const y1 = cyF - FT.lane / 2,
+          x1 = at(0),
+          x2 = at(FT.laneLen);
+        ctx.save();
+        ctx.fillStyle = "rgba(150,85,45,0.4)";
+        ctx.fillRect(
+          fx(Math.min(x1, x2)),
+          fy(y1),
+          Math.abs(s(FT.laneLen)),
+          s(FT.lane),
+        );
+        ctx.restore();
+        ctx.strokeRect(
+          fx(Math.min(x1, x2)),
+          fy(y1),
+          Math.abs(s(FT.laneLen)),
+          s(FT.lane),
+        );
+
+        // free-throw line (inner edge of the paint) + free-throw circle
+        ctx.beginPath();
+        ctx.arc(fx(at(FT.laneLen)), fy(cyF), s(FT.ftR), 0, Math.PI * 2);
+        ctx.stroke();
+
+        // restricted-area arc (4 ft) under the rim, opening into the court
+        ctx.beginPath();
+        ctx.arc(
+          fx(rimF),
+          fy(cyF),
+          s(FT.restrict),
+          d > 0 ? -Math.PI / 2 : Math.PI / 2,
+          d > 0 ? Math.PI / 2 : (3 * Math.PI) / 2,
+          d < 0,
+        );
+        ctx.stroke();
+
+        // backboard (4 ft in, 6 ft wide) + rim
+        ctx.beginPath();
+        ctx.moveTo(fx(at(FT.board)), fy(cyF - 3));
+        ctx.lineTo(fx(at(FT.board)), fy(cyF + 3));
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(fx(rimF), fy(cyF), s(0.75), 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      function render() {
+        requestAnimationFrame(render);
+        const t = nowMs();
+
+        // Smoothly advance the displayed game clock toward the latest event time,
+        // rate-limited to `speed` → it counts down continuously instead of jumping.
+        const dGame = lastFrame ? ((t - lastFrame) / 1000) * speed : 0;
+        clockGame = Math.min(clockLatest, clockGame + dGame);
+        lastFrame = t;
+        $("clock").textContent = fmtClockGame(clockGame);
+        updateBreak(t);
+        updateShotClock(dGame);
+
+        if (viewMode === "ticker") return; // no court in ticker-only mode
+        pumpQueue(); // release paced snapshots due by now
+
+        // Constant-speed smoothstep easing (per-mover duration set by distance).
+        for (const a of anim.values()) {
+          const k = smooth((t - a.t0) / a.dur);
+          a.px = a.sx + (a.tx - a.sx) * k;
+          a.py = a.sy + (a.ty - a.sy) * k;
+        }
+        if (!shot.active) {
+          const bk = smooth((t - ball.t0) / ball.dur);
+          ball.px = ball.sx + (ball.tx - ball.sx) * bk;
+          ball.py = ball.sy + (ball.ty - ball.sy) * bk;
+        }
+
+        drawCourt();
+        for (const [id, a] of anim) {
+          if (!onCourtIds.has(id)) continue; // only the current five per team
+          const info = roster.get(id);
+          if (!info) continue;
+          const { X, Y } = toCanvas({ x: a.px, y: a.py });
+          ctx.beginPath();
+          ctx.arc(X, Y, 11, 0, Math.PI * 2);
+          ctx.fillStyle = info.side === "home" ? "#4c8dff" : "#ff5c6c";
+          ctx.fill();
+          if (ball.holder === id) {
+            ctx.lineWidth = 3;
+            ctx.strokeStyle = "#ffcf33";
+            ctx.stroke();
+          }
+          ctx.fillStyle = "#0b0f14";
+          ctx.font = "9px system-ui";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText((info.name || "").slice(0, 3), X, Y);
+        }
+        // ball in flight toward the rim (parabolic arc), else with its holder
+        if (shot.active) {
+          const p = (t - shot.t0) / shot.dur;
+          if (p >= 1) {
+            shot.active = false;
+            ball.px = shot.ex;
+            ball.py = shot.ey; // ball is now at the rim
+            if (shot.retargeted) {
+              // a rebounder/thief has it → glide there from the rim
+              ball.sx = ball.px;
+              ball.sy = ball.py;
+              ball.t0 = t;
+              ball.dur = durFor(ball.px, ball.py, ball.tx, ball.ty, 1.6);
+            } else {
+              // nobody has it yet → rest at the rim
+              ball.sx = ball.px;
+              ball.sy = ball.py;
+              ball.tx = ball.px;
+              ball.ty = ball.py;
+            }
+          } else {
+            const x = shot.sx + (shot.ex - shot.sx) * p;
+            const y = shot.sy + (shot.ey - shot.sy) * p;
+            const { X, Y } = toCanvas({ x, y });
+            const lift = Math.sin(Math.PI * p) * 48; // arc height in px
+            ctx.beginPath();
+            ctx.arc(X, Y - lift, 5, 0, Math.PI * 2);
+            ctx.fillStyle = "#ff9f1c";
+            ctx.fill();
+          }
+        } else if (ball.loose || (ball.holder && onCourtIds.has(ball.holder))) {
+          const { X, Y } = toCanvas({ x: ball.px, y: ball.py });
+          const lift = ball.loose ? 6 : 14; // loose ball sits near the floor, held ball above the player
+          ctx.beginPath();
+          ctx.arc(X, Y - lift, 5, 0, Math.PI * 2);
+          ctx.fillStyle = "#ff9f1c";
+          ctx.fill();
+        }
+      }
+      drawCourt();
+      requestAnimationFrame(render);
+
+      // --- WebSocket ---------------------------------------------------------
+      let ws;
+      function connect() {
+        const proto = location.protocol === "https:" ? "wss" : "ws";
+        ws = new WebSocket(`${proto}://${location.host}/api/match/${room}/ws`);
+        ws.onopen = () =>
+          ($("status").textContent = "Verbunden — Raum: " + room);
+        ws.onclose = () => {
+          $("status").textContent = "Verbindung getrennt — reconnect…";
+          setTimeout(connect, 1500);
+        };
+        ws.onmessage = (e) => {
+          const msg = JSON.parse(e.data);
+          if (msg.type === "init") {
+            setRoster(msg.home, msg.away);
+            if (msg.speed) speed = msg.speed;
+          } else if (msg.type === "catchup") {
+            $("lines").innerHTML = "";
+            $("homePts").textContent = msg.scoreHome;
+            $("awayPts").textContent = msg.scoreAway;
+            snapQueue = [];
+            anchor = null;
+            clockLatest = 0;
+            clockGame = 0;
+            flyAfterTip = false;
+            for (const ev of msg.events) applyEvent(ev, false); // sync instantly, don't replay the animation
+            clockGame = clockLatest;
+            // Late joiner mid-break: seed the countdown with the server's exact
+            // remaining time so the banner shows the real time left, not a restart.
+            breakState =
+              msg.breakRemaining > 0
+                ? {
+                    endWall: nowMs() + msg.breakRemaining * 1000,
+                    label: breakLabelFor(msg.clockSeconds),
+                  }
+                : null;
+            $("status").textContent =
+              msg.status === "live"
+                ? "Live"
+                : msg.status === "finished"
+                  ? "Beendet"
+                  : "Bereit";
+          } else if (msg.type === "event") applyEvent(msg.event);
+          else if (msg.type === "break")
+            breakState =
+              msg.remaining > 0
+                ? { endWall: nowMs() + msg.remaining * 1000, label: msg.label }
+                : null;
+          else if (msg.type === "done")
+            $("status").textContent =
+              `Endstand ${msg.scoreHome}:${msg.scoreAway}`;
+        };
+      }
+      connect();
+
+      $("startBtn").onclick = async () => {
+        const seed = Number($("seed").value) || 42;
+        $("lines").innerHTML = "";
+        anim.clear();
+        shot.active = false;
+        snapQueue = [];
+        anchor = null;
+        clockLatest = 0;
+        clockGame = 0;
+        flyAfterTip = false;
+        $("arrow").innerHTML = "Ballpfeil: —";
+        await fetch(`/api/match/${room}/start`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ seed }),
+        });
+        $("status").textContent = "Spiel gestartet…";
+      };
+
+      // --- Coaching controls -------------------------------------------------
+      function sendControl(obj) {
+        if (ws && ws.readyState === WebSocket.OPEN)
+          ws.send(JSON.stringify(obj));
+      }
+      $("ctrlSide").onchange = fillSubSelects;
+      // Zone shape is only meaningful for a zone defense.
+      $("ctrlDef").onchange = () => {
+        $("ctrlZone").style.display =
+          $("ctrlDef").value === "zone" ? "" : "none";
+      };
+      $("tacticsBtn").onclick = () => {
+        const defense = $("ctrlDef").value;
+        sendControl({
+          type: "tactics",
+          side: Number($("ctrlSide").value) || 0,
+          offense: $("ctrlOff").value,
+          offensivePlay: $("ctrlPlay").value,
+          defense,
+          ...(defense === "zone" ? { zoneFormation: $("ctrlZone").value } : {}),
+        });
+      };
+      $("subBtn").onclick = () => {
+        const outId = $("ctrlOut").value,
+          inId = $("ctrlIn").value;
+        if (!outId || !inId || outId === inId) return;
+        sendControl({
+          type: "sub",
+          side: Number($("ctrlSide").value) || 0,
+          inId,
+          outId,
+        });
+      };
+      $("timeoutBtn").onclick = () =>
+        sendControl({
+          type: "timeout",
+          side: Number($("ctrlSide").value) || 0,
+        });
+
+      $("viewMode").onchange = () => {
+        viewMode = $("viewMode").value;
+        canvas.style.display = viewMode === "ticker" ? "none" : "";
+        if (viewMode === "ticker") {
+          snapQueue = [];
+          anchor = null;
+        }
+      };
+    </script>
+  </body>
 </html>

@@ -1,5 +1,5 @@
 import type { PlayerId } from "../domain/ids.js";
-import type { CourtSnapshot } from "../domain/match.js";
+import type { CourtSnapshot, CourtPosition } from "../domain/match.js";
 import type { ZoneFormation, OffensivePlay, Position } from "../domain/enums.js";
 import type { Rng } from "./rng.js";
 
@@ -61,9 +61,13 @@ export interface SnapshotOptions {
    *  "set"        = in the half-court alignment,
    *  "play"       = running the set play.
    */
-  phase: "tipoff" | "inbound" | "transition" | "set" | "play";
+  phase: "tipoff" | "inbound" | "transition" | "set" | "play" | "freethrow";
   /** For "inbound": true = sideline inbound (frontcourt), false = under own basket. */
   inboundSide?: boolean;
+  /** For an under-basket inbound: the player who receives the pass (the point guard). */
+  inboundReceiver?: PlayerId | null;
+  /** Loose-ball position (held ball / tie-up) drawn when no one holds the ball. */
+  ballAt?: CourtPosition | null;
 }
 
 /**
@@ -95,6 +99,20 @@ export function makeSnapshot(opts: SnapshotOptions): CourtSnapshot {
     };
     ring(opts.onCourtHome, true);
     ring(opts.onCourtAway, false);
+    // Ball is tossed up at the center circle; it flies to the tip winner on the next keyframe.
+    return { clockSeconds, positions, ballHolder, ballAt: { x: 0.5, y: 0.5 } };
+  }
+
+  // Free throw: shooter at the line, everyone else lined up along the lane.
+  if (phase === "freethrow") {
+    const shooter = ballHolder ?? offenseIds[0]!;
+    positions.push({ playerId: shooter, pos: { x: clamp01(xOf(0.2)), y: 0.5 } }); // the FT line
+    const rest = [...offenseIds, ...defenseIds].filter((id) => id !== shooter);
+    rest.forEach((id, i) => {
+      const laneY = i % 2 === 0 ? 0.4 : 0.6;                 // two rows either side of the paint
+      const depth = 0.05 + Math.floor(i / 2) * 0.045;        // rebounders inside, others further out
+      positions.push({ playerId: id, pos: { x: clamp01(xOf(depth)), y: laneY } });
+    });
     return { clockSeconds, positions, ballHolder };
   }
 
@@ -114,11 +132,20 @@ export function makeSnapshot(opts: SnapshotOptions): CourtSnapshot {
         positions.push({ playerId: id, pos: { x: clamp01(xOf(0.28 + (i % 2) * 0.08)), y: clamp01(0.18 + (i / 4) * 0.6) } });
       });
     } else {
-      // Under the team's own basket (deep backcourt), passer on the baseline.
-      offenseIds.forEach((id, i) => {
-        const passer = i === 0;
-        const d = passer ? 0.99 : 0.72 + (i % 3) * 0.08; // near own baseline
-        const y = 0.16 + (i / 4) * 0.68 + rng.range(-0.03, 0.03);
+      // Under the team's own basket: the inbounder (ball holder) stands out of
+      // bounds under the basket; the point guard waits in the own zone to receive
+      // the pass; the remaining three spread out near the own baseline.
+      const inbounder = ballHolder ?? offenseIds[0]!;
+      const receiver =
+        opts.inboundReceiver && opts.inboundReceiver !== inbounder
+          ? opts.inboundReceiver
+          : offenseIds.find((id) => id !== inbounder) ?? inbounder;
+      const rest = offenseIds.filter((id) => id !== inbounder && id !== receiver);
+      positions.push({ playerId: inbounder, pos: { x: clamp01(xOf(0.99)), y: 0.5 } }); // out of bounds, under the basket
+      positions.push({ playerId: receiver, pos: { x: clamp01(xOf(0.7)), y: 0.5 } });   // own zone, ready for the pass
+      rest.forEach((id, i) => {
+        const d = 0.8 + (i % 2) * 0.08;
+        const y = 0.22 + (i / Math.max(1, rest.length - 1)) * 0.56 + rng.range(-0.03, 0.03);
         positions.push({ playerId: id, pos: { x: clamp01(xOf(d)), y: clamp01(y) } });
       });
       defenseIds.forEach((id, i) => {
@@ -194,7 +221,8 @@ export function makeSnapshot(opts: SnapshotOptions): CourtSnapshot {
     });
   }
 
-  return { clockSeconds, positions, ballHolder };
+  // A loose ball (e.g. a held-ball tie-up) can be drawn at a fixed spot.
+  return { clockSeconds, positions, ballHolder, ballAt: opts.ballAt ?? null };
 }
 
 /** Place defenders in the zone's rows: front row (toward midcourt) → back row (at the rim). */

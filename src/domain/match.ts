@@ -18,6 +18,14 @@ export interface CourtSnapshot {
   positions: Array<{ playerId: PlayerId; pos: CourtPosition }>;
   /** Who currently holds the ball (null during a loose ball / shot in air). */
   ballHolder: PlayerId | null;
+  /** Loose-ball position (e.g. the jump-ball toss at the center circle), when no one holds it. */
+  ballAt?: CourtPosition | null;
+  /**
+   * Seconds left on the shot clock at this tick (24 or 14 at the start of a
+   * possession, counting down), or null when it is not running (tip-off, dead
+   * ball, free throws). The client renders this as the visible Wurfuhr.
+   */
+  shotClock?: number | null;
 }
 
 /**
@@ -44,6 +52,8 @@ export interface MatchEvent {
   text: string;
   /** Optional court positions for animating this moment. */
   snapshot: CourtSnapshot | null;
+  /** Alternating-possession arrow after this event: 0 = home, 1 = away. */
+  possessionArrow: 0 | 1;
 }
 
 /**

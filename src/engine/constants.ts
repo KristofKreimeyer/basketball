@@ -1,4 +1,10 @@
-import type { OffenseStyle, DefenseStyle, ZoneFormation, OffensivePlay, Position } from "../domain/enums.js";
+import type {
+  OffenseStyle,
+  DefenseStyle,
+  ZoneFormation,
+  OffensivePlay,
+  Position,
+} from "../domain/enums.js";
 
 /** Game structure. Times in seconds. */
 export const PERIOD_SECONDS = 600; // 10-minute periods
@@ -22,6 +28,7 @@ export const BASE = {
   shotClockViolation: 0.012, // 24s expired
   backcourtViolation: 0.008, // failed to cross half court in 8s
   inboundViolation: 0.004, // failed to inbound within 5s
+  heldBall: 0.015, // two players tie up the ball → alternating possession
   assistGivenMake: 0.62,
   twoPointMake: 0.5,
   threePointMake: 0.36,
@@ -46,6 +53,13 @@ export const TIMEOUTS_OVERTIME = 1;
 
 /** Shot clock reset (FIBA) after an offensive rebound. */
 export const SHOT_CLOCK_RESET = 14;
+
+/**
+ * How many interpolated keyframes the ball-handler's advance up the floor is
+ * broken into, so the dribble from the backcourt to the half-court set is
+ * followed step by step rather than in one glide.
+ */
+export const BRING_UP_STEPS = 24;
 /** Fitness restored to each on-court player when a timeout is called. */
 export const TIMEOUT_FITNESS_RECOVERY = 14;
 
@@ -76,12 +90,24 @@ export const OFFENSE_MOD: Record<
 /** Tweaks applied by the DEFENDING team's style. */
 export const DEFENSE_MOD: Record<
   DefenseStyle,
-  { turnover: number; block: number; foul: number; threeMake: number; drain: number }
+  {
+    turnover: number;
+    block: number;
+    foul: number;
+    threeMake: number;
+    drain: number;
+  }
 > = {
   // Man: neutral baseline.
   man: { turnover: 0, block: 0, foul: 0, threeMake: 0, drain: 1.0 },
   // Zone: protects the rim, concedes threes; fewer fouls.
-  zone: { turnover: -0.01, block: 0.015, foul: -0.02, threeMake: 0.03, drain: 0.9 },
+  zone: {
+    turnover: -0.01,
+    block: 0.015,
+    foul: -0.02,
+    threeMake: 0.03,
+    drain: 0.9,
+  },
   // Press: forces turnovers but fouls more and tires the defense.
   press: { turnover: 0.05, block: 0, foul: 0.03, threeMake: 0.01, drain: 1.3 },
 };
@@ -91,7 +117,10 @@ export const DEFENSE_MOD: Record<
  * Paint-oriented shapes (2-3, 2-1-2) concede threes; perimeter-oriented ones
  * (3-2, 1-2-2, 1-3-1) protect the arc but give up more inside.
  */
-export const ZONE_MOD: Record<ZoneFormation, { twoMake: number; threeMake: number }> = {
+export const ZONE_MOD: Record<
+  ZoneFormation,
+  { twoMake: number; threeMake: number }
+> = {
   "2-3": { twoMake: -0.03, threeMake: 0.04 },
   "3-2": { twoMake: 0.03, threeMake: -0.03 },
   "1-2-2": { twoMake: 0.01, threeMake: -0.02 },
@@ -113,13 +142,49 @@ type RunnablePlay = Exclude<OffensivePlay, "auto">;
  */
 export const PLAY_INFO: Record<
   RunnablePlay,
-  { goodVs: "man" | "zone"; threeBias: number; shooterPos: Position[]; postRisk: number; label: string }
+  {
+    goodVs: "man" | "zone";
+    threeBias: number;
+    shooterPos: Position[];
+    postRisk: number;
+    label: string;
+  }
 > = {
-  give_and_go: { goodVs: "man", threeBias: -0.12, shooterPos: ["PG"], postRisk: 0.01, label: "Give & Go" },
-  pick_and_roll: { goodVs: "man", threeBias: -0.06, shooterPos: ["PG", "C"], postRisk: 0.015, label: "Pick & Roll" },
-  screen_away: { goodVs: "man", threeBias: 0.2, shooterPos: ["SF", "SG"], postRisk: 0, label: "Flare Screen" },
-  high_low: { goodVs: "zone", threeBias: -0.12, shooterPos: ["C", "PF"], postRisk: 0.02, label: "High-Low" },
-  overload_kickout: { goodVs: "zone", threeBias: 0.22, shooterPos: ["SG", "SF"], postRisk: 0, label: "Overload & Kick-Out" },
+  give_and_go: {
+    goodVs: "man",
+    threeBias: -0.12,
+    shooterPos: ["PG"],
+    postRisk: 0.01,
+    label: "Give & Go",
+  },
+  pick_and_roll: {
+    goodVs: "man",
+    threeBias: -0.06,
+    shooterPos: ["PG", "C"],
+    postRisk: 0.015,
+    label: "Pick & Roll",
+  },
+  screen_away: {
+    goodVs: "man",
+    threeBias: 0.2,
+    shooterPos: ["SF", "SG"],
+    postRisk: 0,
+    label: "Flare Screen",
+  },
+  high_low: {
+    goodVs: "zone",
+    threeBias: -0.12,
+    shooterPos: ["C", "PF"],
+    postRisk: 0.02,
+    label: "High-Low",
+  },
+  overload_kickout: {
+    goodVs: "zone",
+    threeBias: 0.22,
+    shooterPos: ["SG", "SF"],
+    postRisk: 0,
+    label: "Overload & Kick-Out",
+  },
 };
 
 /** Make-probability bonus/penalty for running a play vs the right/wrong defense. */

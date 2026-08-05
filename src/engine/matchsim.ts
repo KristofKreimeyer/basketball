@@ -27,6 +27,7 @@ import {
   THREE_SECOND_VIOLATION,
   SHOT_CLOCK_SECONDS,
   SHOT_CLOCK_RESET,
+  BRING_UP_STEPS,
 } from "./constants.js";
 
 type RunnablePlay = Exclude<OffensivePlay, "auto">;
@@ -97,6 +98,9 @@ export class MatchSim {
   private startNext: StartType = "live";
   /** Shot clock for the next possession (24s, or 14s after an offensive rebound). */
   private nextShotClock = SHOT_CLOCK_SECONDS;
+  /** Shot clock of the possession currently running: start value + game clock when it started. */
+  private shotClockStart = SHOT_CLOCK_SECONDS;
+  private shotClockAnchor = 0;
   /** Interventions to drain at the start of the next step, in arrival order. */
   private pending: Intervention[] = [];
   /** Buffer collecting events for the current step. */
@@ -163,18 +167,20 @@ export class MatchSim {
         this.steps++;
         return this.buffer;
       }
-      // Overtime: jump ball at center; personal & team fouls carry over; 1 TO each.
+      // Overtime: FIBA starts every period after the first via the alternating-
+      // possession arrow (a throw-in), not a jump ball. Personal & team fouls
+      // carry over; 1 timeout each.
       this.overtimesValue++;
       this.endTarget += OVERTIME_SECONDS;
       this.currentPeriod = this.periodOf(this.clockValue);
       this.timeoutsLeft = [TIMEOUTS_OVERTIME, TIMEOUTS_OVERTIME];
-      this.offense = this.rng.chance(0.5) ? 0 : 1;
-      this.possessionArrow = (1 - this.offense) as Side;
-      this.startNext = "live";
+      this.offense = this.possessionArrow;
+      this.possessionArrow = (1 - this.possessionArrow) as Side;
+      this.startNext = "inbound_side";
       this.emit({
-        type: "tip_off", side: this.offense,
-        text: `Verlängerung ${this.overtimesValue} — Sprungball am Mittelkreis.`,
-        snapshot: this.snap(this.offense, null, null, "tipoff"),
+        type: "timeout", side: this.offense,
+        text: `Verlängerung ${this.overtimesValue}: Einwurf ${this.teams[this.offense].teamId} (Ballpfeil).`,
+        snapshot: this.snap(this.offense, null, null, "inbound", true),
       });
     } else {
       const p = this.periodOf(this.clockValue);
@@ -304,6 +310,7 @@ export class MatchSim {
       scoreAway: this.scoreA,
       text: e.text,
       snapshot: e.snapshot ?? null,
+      possessionArrow: this.possessionArrow,
     });
   }
 
@@ -311,12 +318,14 @@ export class MatchSim {
     offense: Side,
     ballHolder: PlayerId | null,
     play: RunnablePlay | null = null,
-    phase: "tipoff" | "inbound" | "transition" | "set" | "play" = "set",
+    phase: "tipoff" | "inbound" | "transition" | "set" | "play" | "freethrow" = "set",
     inboundSide = false,
+    ballAt: { x: number; y: number } | null = null,
+    inboundReceiver: PlayerId | null = null,
   ): CourtSnapshot {
     const def: Side = (1 - offense) as Side;
     const formation = this.tactics[def].defense === "zone" ? this.tactics[def].zoneFormation : null;
-    return makeSnapshot({
+    const snapshot = makeSnapshot({
       rng: this.rng,
       clockSeconds: this.clockValue,
       offenseIsHome: offense === 0,
@@ -328,7 +337,39 @@ export class MatchSim {
       offensivePlay: phase === "play" ? play : null,
       phase,
       inboundSide,
+      ballAt,
+      inboundReceiver,
     });
+    // The shot clock runs while the ball is live; it is off during the tip-off
+    // and free throws (dead ball). It counts down from its start value as the
+    // possession's game clock advances.
+    snapshot.shotClock = phase === "tipoff" || phase === "freethrow" ? null : this.currentShotClock();
+    return snapshot;
+  }
+
+  /** Seconds left on the shot clock at the current game time (24/14 counting down). */
+  private currentShotClock(): number {
+    return clamp(this.shotClockStart - (this.clockValue - this.shotClockAnchor), 0, SHOT_CLOCK_SECONDS);
+  }
+
+  /**
+   * Blend two snapshots position-by-position (t in 0..1) into one intermediate
+   * keyframe, so a sequence of them traces a continuous path. The ball-handler
+   * gets a slight lateral weave to read as a live dribble rather than a slide.
+   * Clock and shot clock are taken from the current game time.
+   */
+  private advanceSnapshot(a: CourtSnapshot, b: CourtSnapshot, t: number, ballHolder: PlayerId): CourtSnapshot {
+    const k = t * t * (3 - 2 * t); // smoothstep so the advance eases in and out
+    const end = new Map(b.positions.map((p) => [p.playerId, p.pos]));
+    const weave = Math.sin(t * Math.PI * 3) * 0.012 * Math.sin(t * Math.PI); // fades in/out over the trip
+    const positions = a.positions.map(({ playerId, pos }) => {
+      const q = end.get(playerId) ?? pos;
+      const x = pos.x + (q.x - pos.x) * k;
+      let y = pos.y + (q.y - pos.y) * k;
+      if (playerId === ballHolder) y = clamp(y + weave, 0, 1);
+      return { playerId, pos: { x, y } };
+    });
+    return { clockSeconds: this.clockValue, positions, ballHolder, ballAt: null, shotClock: this.currentShotClock() };
   }
 
   /** Set how the next possession starts, then hand the ball to `side`. */
@@ -390,6 +431,10 @@ export class MatchSim {
     let duration = this.rng.range(lo, hi);
     if (duration > shotClock) duration = shotClock; // shot clock cap
     const startClock = this.clockValue;
+    // Anchor the visible shot clock: it counts down from `shotClock` as the
+    // possession's game clock advances (snap() derives the remaining seconds).
+    this.shotClockStart = shotClock;
+    this.shotClockAnchor = startClock;
     // Distribute the possession's clock across its phases so the DO streams the
     // keyframes spaced out over real time → continuous, non-choppy movement.
     const at = (frac: number) => { this.clockValue = startClock + duration * frac; };
@@ -397,43 +442,79 @@ export class MatchSim {
       for (const id of this.onCourt[side]) this.box[id]!.secondsPlayed += duration;
     }
 
-    const primary = this.pickWeighted(off, (id) => this.eff(id, "passing"));
+    const isInbound = startType !== "live";
+    const bestPasser = (ids: PlayerId[]) => ids[this.rng.weightedIndex(ids.map((id) => this.eff(id, "passing")))]!;
+    // How suited a player is to inbound from under the basket (bigs first).
+    const bigness = (id: PlayerId) => {
+      const p = this.player(id).position;
+      return (p === "C" ? 2 : p === "PF" ? 1 : 0) * 1000 + this.eff(id, "rebounding");
+    };
+    const pg = this.onCourt[off].find((id) => this.player(id).position === "PG");
+
+    // Who inbounds (out of bounds, with the ball) and who receives it and starts
+    // the attack. After a made basket the point guard (Spielmacher) receives the
+    // ball in the own zone while a big inbounds from under the basket.
+    let inbounder: PlayerId;
+    let primary: PlayerId;
+    if (startType === "inbound_base") {
+      primary = pg ?? bestPasser(this.onCourt[off]);
+      inbounder = this.onCourt[off]
+        .filter((id) => id !== primary)
+        .reduce((best, id) => (bigness(id) > bigness(best) ? id : best));
+    } else if (startType === "inbound_side") {
+      inbounder = this.onCourt[off][0]!;
+      primary = bestPasser(this.onCourt[off].filter((id) => id !== inbounder));
+    } else {
+      inbounder = this.onCourt[off][0]!; // unused for a live possession
+      primary = bestPasser(this.onCourt[off]);
+    }
     const play = this.resolvePlay(off, def);
     const info = play ? PLAY_INFO[play] : null;
 
     // --- Opening keyframes depend on how the possession begins -------------
-    const isInbound = startType !== "live";
     if (isInbound) {
       const sideIn = startType === "inbound_side";
       at(0.08);
-      this.emit({ type: "play", side: off, playerId: primary,
+      // Ball is with the out-of-bounds inbounder; the receiver (the point guard on
+      // an under-basket inbound) waits in the own zone to take the pass.
+      const receiver = sideIn ? null : primary;
+      this.emit({ type: "play", side: off, playerId: inbounder,
         text: sideIn ? "Einwurf von der Seite" : "Einwurf unter dem Korb",
-        snapshot: this.snap(off, primary, null, "inbound", sideIn) });
+        snapshot: this.snap(off, inbounder, null, "inbound", sideIn, null, receiver) });
       // 5-second inbound violation.
       if (this.rng.chance(BASE.inboundViolation)) {
         at(0.14);
-        this.box[primary]!.turnovers++;
-        this.emit({ type: "turnover", side: off, playerId: primary,
-          text: `5-Sekunden-Regel: kein Einwurf von ${this.name(primary)}.`, snapshot: this.snap(off, primary, null, "inbound", sideIn) });
+        this.box[inbounder]!.turnovers++;
+        this.emit({ type: "turnover", side: off, playerId: inbounder,
+          text: `5-Sekunden-Regel: kein Einwurf von ${this.name(inbounder)}.`, snapshot: this.snap(off, inbounder, null, "inbound", sideIn, null, receiver) });
         return this.handOff(def, "inbound_side");
       }
     }
 
-    // Bring the ball up the floor (only "live" and made-basket possessions cross the whole floor).
-    at(isInbound ? 0.3 : 0.22);
-    this.emit({ type: "play", side: off, playerId: primary, text: "Aufbau", snapshot: this.snap(off, primary, null, "transition") });
-    // 8-second backcourt violation.
-    if (this.rng.chance(BASE.backcourtViolation)) {
-      at(0.42);
-      this.box[primary]!.turnovers++;
-      this.emit({ type: "turnover", side: off, playerId: primary,
-        text: `8-Sekunden-Regel: ${this.name(primary)} kommt nicht aus der eigenen Hälfte.`, snapshot: this.snap(off, primary, null, "transition") });
-      return this.handOff(def, "inbound_side");
+    // Bring the ball up the floor. Instead of a single glide, stream many small
+    // keyframes that interpolate from the backcourt (transition) to the half-court
+    // set — so the ball-handler's dribble up the floor is followed step by step.
+    const bringStartFrac = isInbound ? 0.3 : 0.22;
+    const bringEndFrac = isInbound ? 0.55 : 0.5;
+    const advanceStart = this.snap(off, primary, null, "transition"); // spread in the backcourt
+    const advanceEnd = this.snap(off, primary, play, "set"); // half-court alignment
+    const backcourtViolated = this.rng.chance(BASE.backcourtViolation);
+    const violationStep = Math.ceil(BRING_UP_STEPS / 2); // as he tries to cross half court
+    for (let k = 1; k <= BRING_UP_STEPS; k++) {
+      const raw = k / BRING_UP_STEPS;
+      at(bringStartFrac + (bringEndFrac - bringStartFrac) * raw);
+      // 8-second backcourt violation: caught around the time he crosses midcourt.
+      if (backcourtViolated && k === violationStep) {
+        this.box[primary]!.turnovers++;
+        this.emit({ type: "turnover", side: off, playerId: primary,
+          text: `8-Sekunden-Regel: ${this.name(primary)} kommt nicht aus der eigenen Hälfte.`,
+          snapshot: this.advanceSnapshot(advanceStart, advanceEnd, raw, primary) });
+        return this.handOff(def, "inbound_side");
+      }
+      this.emit({ type: "play", side: off, playerId: primary,
+        text: k < BRING_UP_STEPS ? "Aufbau" : "Aufstellung",
+        snapshot: this.advanceSnapshot(advanceStart, advanceEnd, raw, primary) });
     }
-
-    // Settle into the half-court alignment.
-    at(isInbound ? 0.55 : 0.5);
-    this.emit({ type: "play", side: off, playerId: primary, text: "Aufstellung", snapshot: this.snap(off, primary, null, "set") });
 
     // --- Turnover? ----------------------------------------------------------
     let turnoverP =
@@ -451,7 +532,7 @@ export class MatchSim {
         const thief = this.pickWeighted(def, (id) => this.eff(id, "defense") + this.eff(id, "athletism"));
         this.box[thief]!.steals++;
         this.emit({ type: "steal", side: def, playerId: thief, relatedPlayerId: loser,
-          text: `Ballgewinn! ${this.name(thief)} stiehlt ${this.name(loser)} den Ball.`, snapshot: this.snap(off, loser, null, "set") });
+          text: `Ballgewinn! ${this.name(thief)} stiehlt ${this.name(loser)} den Ball.`, snapshot: this.snap(off, thief, null, "set") });
         return this.handOff(def, "live"); // stolen ball → fast break
       }
       const f = this.rng.int(0, 3);
@@ -461,6 +542,23 @@ export class MatchSim {
         : `Ballverlust von ${this.name(loser)}.`;
       this.emit({ type: "turnover", side: off, playerId: loser, text, snapshot: this.snap(off, loser, null, "set") });
       return this.handOff(def, "inbound_side");
+    }
+
+    // Held ball: two players tie it up → the possession arrow decides (no jump
+    // ball in FIBA), the arrow team throws in, and the arrow flips.
+    if (this.rng.chance(BASE.heldBall)) {
+      at(0.6);
+      const contestOff = this.pickWeighted(off, (id) => this.eff(id, "rebounding") + this.eff(id, "athletism"));
+      const contestDef = this.pickWeighted(def, (id) => this.eff(id, "rebounding") + this.eff(id, "athletism"));
+      const arrowTeam = this.possessionArrow;
+      this.possessionArrow = (1 - this.possessionArrow) as Side;
+      const tieX = off === 0 ? 0.72 : 0.28; // contested in the attacking frontcourt
+      this.emit({
+        type: "tip_off", side: arrowTeam, playerId: contestOff, relatedPlayerId: contestDef,
+        text: `Sprungball-Situation: ${this.name(contestOff)} und ${this.name(contestDef)} halten den Ball fest — Ballpfeil für ${this.teams[arrowTeam].teamId}.`,
+        snapshot: this.snap(off, null, null, "set", false, { x: tieX, y: 0.5 }),
+      });
+      return this.handOff(arrowTeam, "inbound_side");
     }
 
     // FIBA 3-second lane violation (post-heavy plays risk it more).
@@ -500,17 +598,21 @@ export class MatchSim {
         snapshot: this.snap(off, victim, null, "inbound", true) });
     }
 
-    // Keyframe: run the set play.
-    at(0.8);
-    if (info) {
-      this.emit({ type: "play", side: off, playerId: primary, text: `Spielzug: ${info.label}`, snapshot: this.snap(off, primary, play, "play") });
-    }
-    at(1.0);
-
+    // Pick the shooter the play is designed to free.
     const shooter = this.pickWeighted(off, (id) => {
       const base = this.eff(id, "shooting") + this.eff(id, "threePoint") * 0.6 + this.eff(id, "athletism") * 0.4;
       return info && info.shooterPos.includes(this.player(id).position) ? base * 2.2 : base;
     });
+
+    // Ball-movement keyframes: the ball swings, then is worked to the shooter —
+    // every pass is animated (ballHolder moves), so the ball never jumps.
+    const others = this.onCourt[off].filter((id) => id !== primary && id !== shooter);
+    const swing = others.length ? others[this.rng.weightedIndex(others.map((id) => this.eff(id, "passing")))]! : primary;
+    at(0.7);
+    this.emit({ type: "play", side: off, playerId: swing, text: "Ballzirkulation", snapshot: this.snap(off, swing, play, "play") });
+    at(0.85);
+    this.emit({ type: "play", side: off, playerId: shooter, text: `Spielzug: ${info?.label ?? "Angriff"}`, snapshot: this.snap(off, shooter, play, "play") });
+    at(1.0);
 
     const threeP =
       BASE.threeAttemptRate +
@@ -528,7 +630,7 @@ export class MatchSim {
       const blocker = this.pickWeighted(def, (id) => this.eff(id, "defense") + this.eff(id, "athletism"));
       this.box[blocker]!.blocks++;
       this.emit({ type: "block", side: def, playerId: blocker, relatedPlayerId: shooter,
-        text: `Geblockt! ${this.name(blocker)} wehrt den Wurf von ${this.name(shooter)} ab.`, snapshot: this.snap(off, shooter, play, "play") });
+        text: `Geblockt! ${this.name(blocker)} wehrt den Wurf von ${this.name(shooter)} ab.`, snapshot: this.snap(off, blocker, play, "play") });
       return this.rebound(off, def);
     }
 
@@ -630,7 +732,8 @@ export class MatchSim {
     const rebounder = this.pickWeighted(winSide, (id) => this.eff(id, "rebounding"));
     this.box[rebounder]!.rebounds++;
     this.emit({ type: "rebound", side: winSide, playerId: rebounder,
-      text: `${winSide === off ? "Offensiv" : "Defensiv"}-Rebound ${this.name(rebounder)}.` });
+      text: `${winSide === off ? "Offensiv" : "Defensiv"}-Rebound ${this.name(rebounder)}.`,
+      snapshot: this.snap(off, rebounder, null, "play") }); // ball goes to the rebounder
     if (winSide === off) this.nextShotClock = SHOT_CLOCK_RESET; // offensive rebound → 14s
     return this.handOff(winSide, "live"); // ball is live off the glass
   }
@@ -640,15 +743,30 @@ export class MatchSim {
     const ftSkill = clamp(BASE.freeThrowMake + (this.player(shooter).attributes.shooting - 60) / 300, 0.4, 0.95);
     const line = this.box[shooter]!;
     let lastMade = false;
+    // Line-up keyframe: shooter at the line, players along the lane.
+    this.clockValue += 1;
+    this.emit({ type: "play", side: off, playerId: shooter, text: "Freiwurf-Aufstellung", snapshot: this.snap(off, shooter, null, "freethrow") });
     for (let i = 0; i < count; i++) {
+      if (i > 0) {
+        // Ball is handed back: it glides from the rim to the shooter between attempts.
+        this.clockValue += 1;
+        this.emit({ type: "play", side: off, playerId: shooter, text: "Ballrückgabe", snapshot: this.snap(off, shooter, null, "freethrow") });
+      }
       line.ftAttempted++;
       lastMade = this.rng.chance(ftSkill);
       if (lastMade) { line.ftMade++; line.points++; this.addPoints(off, 1); }
+      // Space each attempt so its ball flight to the rim is its own animation.
+      this.clockValue += 3;
       this.emit({ type: "free_throw", side: off, playerId: shooter, points: lastMade ? 1 : 0,
-        text: `Freiwurf ${i + 1}/${count} von ${this.name(shooter)} — ${lastMade ? "getroffen" : "daneben"}.` });
+        text: `Freiwurf ${i + 1}/${count} von ${this.name(shooter)} — ${lastMade ? "getroffen" : "daneben"}.`,
+        snapshot: this.snap(off, shooter, null, "freethrow") });
     }
-    // Made last FT → opponent inbounds under the basket; missed → live rebound.
-    return lastMade ? this.handOff(def, "inbound_base") : this.rebound(off, def);
+    // Made last FT → opponent inbounds under the basket.
+    if (lastMade) return this.handOff(def, "inbound_base");
+    // Missed last FT: let the ball reach the rim before the rebound is contested,
+    // so it rests at the rim and then glides to the rebounder (no jump).
+    this.clockValue += 3;
+    return this.rebound(off, def);
   }
 
   private settleFitness(): void {
