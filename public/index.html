@@ -128,14 +128,26 @@
     // --- State -------------------------------------------------------------
     let roster = new Map();          // playerId -> { name, side }
     const sidePlayers = [[], []];    // [homePlayers, awayPlayers] with {id,name,position}
-    const anim = new Map();          // playerId -> eased pos { px,py, sx,sy, tx,ty, t0 }
+    const anim = new Map();          // playerId -> eased pos { px,py, sx,sy, tx,ty, t0, dur }
     let onCourtIds = new Set();      // players in the latest snapshot (exactly 10)
-    let ball = { px: .5, py: .5, sx: .5, sy: .5, tx: .5, ty: .5, t0: 0, holder: null };
+    let ball = { px: .5, py: .5, sx: .5, sy: .5, tx: .5, ty: .5, t0: 0, dur: 300, holder: null };
+    let shot = { active: false, sx: 0, sy: 0, ex: 0, ey: 0, t0: 0, dur: 460, made: false };
+    let speed = 12;                  // game-seconds per real second (from init)
+    const PLAYBACK_BUFFER_MS = 450;  // small buffer so bursts can be re-spaced by game clock
+    let snapQueue = [];              // paced playback: { kind, clock, ev }
+    let anchor = null;               // { game, wall } mapping game-clock → wall-clock
+    let clockGame = 0;               // smoothly displayed elapsed game-seconds
+    let clockLatest = 0;             // newest event clock seen (target the display eases toward)
+    let lastFrame = 0;
     let names = { home: "Heim", away: "Gast" };
     let viewMode = "full";           // full | highlights | ticker
     let prevLead = 0;                // score diff before current event (highlight detection)
-    let moveDur = 520, ballDur = 380;            // easing durations, adapted to event spacing
-    let lastSnapAt = 0;                          // timestamp of the previous snapshot
+    // Movement runs at a constant speed → duration scales with distance, so an
+    // end-to-end sprint is quick (~450ms) and short shuffles are near-instant.
+    const SPEED = 0.0019;            // normalized court units per ms
+    const MOVE_MIN = 110, MOVE_MAX = 560;
+    const durFor = (x0, y0, x1, y1, fast = 1) =>
+      Math.min(MOVE_MAX, Math.max(MOVE_MIN, Math.hypot(x1 - x0, y1 - y0) / (SPEED * fast)));
     const smooth = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));  // smoothstep
     const nowMs = () => performance.now();
 
@@ -162,30 +174,45 @@
       $("ctrlIn").selectedIndex = 5;    // default: a bench player in
     }
 
-    function applySnapshot(snap) {
+    // glideMs: 0 = snap instantly (state sync); >0 = ease over that time (fills the
+    // gap to the next keyframe → continuous motion); undefined = distance-based.
+    function applySnapshot(snap, glideMs) {
       if (!snap) return;
       const t = nowMs();
-      // Fit the easing to how far apart snapshots actually arrive. Snapshots
-      // that land in the same tick (a burst, <120ms apart) keep the previous
-      // glide duration instead of collapsing it — so cross-court motion stays
-      // fluid instead of snapping.
-      if (lastSnapAt) {
-        const dt = t - lastSnapAt;
-        if (dt > 120) {
-          moveDur = Math.min(1400, Math.max(280, dt));
-          ballDur = Math.min(1000, Math.max(200, dt * 0.8));
-        }
-      }
-      lastSnapAt = t;
+      const instant = glideMs === 0;
       onCourtIds = new Set(snap.positions.map((p) => p.playerId));
       for (const { playerId, pos } of snap.positions) {
         let a = anim.get(playerId);
-        if (!a) { a = { px: pos.x, py: pos.y, sx: pos.x, sy: pos.y, tx: pos.x, ty: pos.y, t0: t }; anim.set(playerId, a); }
-        else { a.sx = a.px; a.sy = a.py; a.tx = pos.x; a.ty = pos.y; a.t0 = t; } // ease from where it is now
+        if (!a || instant) {
+          a = { px: pos.x, py: pos.y, sx: pos.x, sy: pos.y, tx: pos.x, ty: pos.y, t0: t, dur: 1 };
+          anim.set(playerId, a);
+        } else {
+          a.dur = glideMs != null ? Math.max(60, Math.min(900, glideMs)) : durFor(a.px, a.py, pos.x, pos.y);
+          a.sx = a.px; a.sy = a.py; a.tx = pos.x; a.ty = pos.y; a.t0 = t;
+        }
       }
       ball.holder = snap.ballHolder;
       const h = ball.holder && anim.get(ball.holder);
-      if (h) { ball.sx = ball.px; ball.sy = ball.py; ball.tx = h.tx; ball.ty = h.ty; ball.t0 = t; } // ball flies to new holder
+      if (h) {
+        ball.dur = glideMs != null && !instant ? Math.max(60, Math.min(900, glideMs)) : durFor(ball.px, ball.py, h.tx, h.ty, 1.6);
+        ball.sx = ball.px; ball.sy = ball.py; ball.tx = h.tx; ball.ty = h.ty; ball.t0 = t; // ball moves from where it is to the new holder
+        if (instant) { ball.px = h.tx; ball.py = h.ty; }
+      }
+    }
+
+    // Launch the ball on an arc from the shooter to the rim.
+    function triggerShot(ev) {
+      const info = roster.get(ev.playerId); if (!info) return;
+      const a = anim.get(ev.playerId);
+      shot.sx = a ? a.tx : 0.5;
+      shot.sy = a ? a.ty : 0.5;
+      shot.ex = info.side === "home" ? 0.94 : 0.06; // the rim being attacked
+      shot.ey = 0.5;
+      shot.made = ev.type === "shot_made";
+      shot.t0 = nowMs();
+      shot.dur = 460;
+      shot.active = true;
+      ball.holder = null; // ball has left the shooter's hands
     }
 
     function pushLine(ev) {
@@ -213,19 +240,27 @@
       }
     }
 
-    function applyEvent(ev) {
+    // paced = true (live): animation is queued and released on the game clock.
+    // paced = false (catch-up): sync the court instantly, no queue.
+    function applyEvent(ev, paced = true) {
       const isPlay = ev.type === "play";
       const hl = isHighlight(ev);
 
       if (!isPlay) {
         $("homePts").textContent = ev.scoreHome;
         $("awayPts").textContent = ev.scoreAway;
-        $("clock").textContent = fmtClock(ev);
       }
+      // Track the newest game time; the displayed clock eases toward it smoothly.
+      if (typeof ev.clockSeconds === "number") clockLatest = Math.max(clockLatest, ev.clockSeconds);
+      if (!paced) clockGame = clockLatest; // catch-up: jump straight to current time
 
-      // Animation: full = every snapshot; highlights = only highlight moments; ticker = none.
-      if (viewMode !== "ticker" && ev.snapshot && (viewMode === "full" || hl)) {
-        applySnapshot(ev.snapshot);
+      const animate = viewMode !== "ticker" && ev.snapshot && (viewMode === "full" || hl);
+      const isShot = viewMode !== "ticker" && (ev.type === "shot_made" || ev.type === "shot_missed");
+      if (paced) {
+        if (animate) snapQueue.push({ kind: "snapshot", clock: ev.clockSeconds, ev });
+        if (isShot) snapQueue.push({ kind: "shot", clock: ev.clockSeconds, ev });
+      } else if (animate) {
+        applySnapshot(ev.snapshot, 0); // instant state sync
       }
 
       // Ticker line: skip play + noisy events; in highlights mode keep only highlights.
@@ -236,9 +271,43 @@
       }
     }
 
+    // Release queued snapshots paced by their game-clock timestamps, easing each
+    // over the gap to the next one → the whole possession plays out continuously.
+    function pumpQueue() {
+      if (snapQueue.length === 0) { anchor = null; return; }
+      const now = nowMs();
+      if (!anchor) anchor = { game: snapQueue[0].clock, wall: now + PLAYBACK_BUFFER_MS };
+
+      let playGame = anchor.game + ((now - anchor.wall) * speed) / 1000;
+      // Only catch up if the queue is genuinely backed up (never during normal buffering).
+      if (snapQueue.length > 40) {
+        const newest = snapQueue[snapQueue.length - 1].clock;
+        anchor = { game: newest - 2, wall: now };
+        playGame = newest - 2;
+      }
+
+      while (snapQueue.length && snapQueue[0].clock <= playGame) {
+        const item = snapQueue.shift();
+        if (item.kind === "shot") { triggerShot(item.ev); continue; }
+        const nextClock = snapQueue.length ? snapQueue[0].clock : null;
+        const gapMs = nextClock != null ? ((nextClock - item.clock) * 1000) / speed : 260;
+        applySnapshot(item.ev.snapshot, gapMs);
+      }
+    }
+
     function fmtClock(ev) {
       const p = ev.period, sec = ev.clockSeconds;
       const inP = p <= 4 ? sec - (p - 1) * 600 : sec - 2400 - (p - 5) * 300;
+      const remain = Math.max(0, (p <= 4 ? 600 : 300) - inP);
+      const m = Math.floor(remain / 60), s = Math.floor(remain % 60);
+      const label = p <= 4 ? "Q" + p : "OT" + (p - 4);
+      return `${label} · ${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+    }
+
+    // Same, but from a continuous elapsed game-second value (for the running clock).
+    function fmtClockGame(g) {
+      const p = g < 2400 ? Math.floor(g / 600) + 1 : 4 + Math.floor((g - 2400) / 300) + 1;
+      const inP = p <= 4 ? g - (p - 1) * 600 : g - 2400 - (p - 5) * 300;
       const remain = Math.max(0, (p <= 4 ? 600 : 300) - inP);
       const m = Math.floor(remain / 60), s = Math.floor(remain % 60);
       const label = p <= 4 ? "Q" + p : "OT" + (p - 4);
@@ -327,18 +396,28 @@
 
     function render() {
       requestAnimationFrame(render);
-      if (viewMode === "ticker") return;           // no court in ticker-only mode
       const t = nowMs();
 
-      // Time-based smoothstep easing — frame-rate independent, so it stays fluid.
+      // Smoothly advance the displayed game clock toward the latest event time,
+      // rate-limited to `speed` → it counts down continuously instead of jumping.
+      if (lastFrame) clockGame = Math.min(clockLatest, clockGame + ((t - lastFrame) / 1000) * speed);
+      lastFrame = t;
+      $("clock").textContent = fmtClockGame(clockGame);
+
+      if (viewMode === "ticker") return;           // no court in ticker-only mode
+      pumpQueue();                                  // release paced snapshots due by now
+
+      // Constant-speed smoothstep easing (per-mover duration set by distance).
       for (const a of anim.values()) {
-        const k = smooth((t - a.t0) / moveDur);
+        const k = smooth((t - a.t0) / a.dur);
         a.px = a.sx + (a.tx - a.sx) * k;
         a.py = a.sy + (a.ty - a.sy) * k;
       }
-      const bk = smooth((t - ball.t0) / ballDur);
-      ball.px = ball.sx + (ball.tx - ball.sx) * bk;
-      ball.py = ball.sy + (ball.ty - ball.sy) * bk;
+      if (!shot.active) {
+        const bk = smooth((t - ball.t0) / ball.dur);
+        ball.px = ball.sx + (ball.tx - ball.sx) * bk;
+        ball.py = ball.sy + (ball.ty - ball.sy) * bk;
+      }
 
       drawCourt();
       for (const [id, a] of anim) {
@@ -352,8 +431,21 @@
         ctx.fillStyle = "#0b0f14"; ctx.font = "9px system-ui"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
         ctx.fillText((info.name || "").slice(0, 3), X, Y);
       }
-      // ball travels smoothly toward whoever holds it
-      if (ball.holder && onCourtIds.has(ball.holder)) {
+      // ball in flight toward the rim (parabolic arc), else with its holder
+      if (shot.active) {
+        const p = (t - shot.t0) / shot.dur;
+        if (p >= 1) {
+          shot.active = false;                       // land at the rim
+          ball.px = shot.ex; ball.py = shot.ey; ball.sx = shot.ex; ball.sy = shot.ey; ball.tx = shot.ex; ball.ty = shot.ey;
+        } else {
+          const x = shot.sx + (shot.ex - shot.sx) * p;
+          const y = shot.sy + (shot.ey - shot.sy) * p;
+          const { X, Y } = toCanvas({ x, y });
+          const lift = Math.sin(Math.PI * p) * 48;   // arc height in px
+          ctx.beginPath(); ctx.arc(X, Y - lift, 5, 0, Math.PI * 2);
+          ctx.fillStyle = "#ff9f1c"; ctx.fill();
+        }
+      } else if (ball.holder && onCourtIds.has(ball.holder)) {
         const { X, Y } = toCanvas({ x: ball.px, y: ball.py });
         ctx.beginPath(); ctx.arc(X, Y - 14, 5, 0, Math.PI * 2);
         ctx.fillStyle = "#ff9f1c"; ctx.fill();
@@ -370,11 +462,13 @@
       ws.onclose = () => { $("status").textContent = "Verbindung getrennt — reconnect…"; setTimeout(connect, 1500); };
       ws.onmessage = (e) => {
         const msg = JSON.parse(e.data);
-        if (msg.type === "init") { setRoster(msg.home, msg.away); }
+        if (msg.type === "init") { setRoster(msg.home, msg.away); if (msg.speed) speed = msg.speed; }
         else if (msg.type === "catchup") {
           $("lines").innerHTML = "";
           $("homePts").textContent = msg.scoreHome; $("awayPts").textContent = msg.scoreAway;
-          for (const ev of msg.events) applyEvent(ev);
+          snapQueue = []; anchor = null; clockLatest = 0; clockGame = 0;
+          for (const ev of msg.events) applyEvent(ev, false); // sync instantly, don't replay the animation
+          clockGame = clockLatest;
           $("status").textContent = msg.status === "live" ? "Live" : msg.status === "finished" ? "Beendet" : "Bereit";
         }
         else if (msg.type === "event") applyEvent(msg.event);
@@ -385,7 +479,7 @@
 
     $("startBtn").onclick = async () => {
       const seed = Number($("seed").value) || 42;
-      $("lines").innerHTML = ""; anim.clear(); lastSnapAt = 0;
+      $("lines").innerHTML = ""; anim.clear(); shot.active = false; snapQueue = []; anchor = null; clockLatest = 0; clockGame = 0;
       await fetch(`/api/match/${room}/start`, {
         method: "POST", headers: { "content-type": "application/json" },
         body: JSON.stringify({ seed }),
@@ -423,6 +517,7 @@
     $("viewMode").onchange = () => {
       viewMode = $("viewMode").value;
       canvas.style.display = viewMode === "ticker" ? "none" : "";
+      if (viewMode === "ticker") { snapQueue = []; anchor = null; }
     };
   </script>
 </body>

@@ -36,8 +36,16 @@ export const BASE = {
  */
 export const TEAM_FOUL_LIMIT = 5;
 
-/** Timeouts each team may call per game. */
-export const TIMEOUTS_PER_GAME = 6;
+/** Personal fouls before a player is disqualified (FIBA: 5). */
+export const PERSONAL_FOUL_LIMIT = 5;
+
+/** FIBA timeouts: per half (not per game), plus one per overtime. */
+export const TIMEOUTS_FIRST_HALF = 2;
+export const TIMEOUTS_SECOND_HALF = 3;
+export const TIMEOUTS_OVERTIME = 1;
+
+/** Shot clock reset (FIBA) after an offensive rebound. */
+export const SHOT_CLOCK_RESET = 14;
 /** Fitness restored to each on-court player when a timeout is called. */
 export const TIMEOUT_FITNESS_RECOVERY = 14;
 

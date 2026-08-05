@@ -1,0 +1,16 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(git init *)",
+      "Bash(npm -v)",
+      "Bash(npm install *)",
+      "Bash(npx tsc *)",
+      "Bash(command -v sqlite3)",
+      "Bash(rm -f /tmp/bm.db)",
+      "Bash(sqlite3 /tmp/bm.db)",
+      "Bash(sqlite3 /tmp/bm.db \".tables\")",
+      "Bash(npx --yes tsx scripts/demo.ts 42)",
+      "Bash(npx tsx *)"
+    ]
+  }
+}

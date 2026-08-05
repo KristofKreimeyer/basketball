@@ -14,15 +14,19 @@ import {
   POSSESSION_SECONDS,
   OFFENSE_MOD,
   DEFENSE_MOD,
-  TIMEOUTS_PER_GAME,
+  TIMEOUTS_FIRST_HALF,
+  TIMEOUTS_SECOND_HALF,
+  TIMEOUTS_OVERTIME,
   TIMEOUT_FITNESS_RECOVERY,
   TEAM_FOUL_LIMIT,
+  PERSONAL_FOUL_LIMIT,
   ZONE_MOD,
   PLAY_INFO,
   PLAY_MATCH_BONUS,
   PLAY_MISMATCH_PENALTY,
   THREE_SECOND_VIOLATION,
   SHOT_CLOCK_SECONDS,
+  SHOT_CLOCK_RESET,
 } from "./constants.js";
 
 type RunnablePlay = Exclude<OffensivePlay, "auto">;
@@ -81,12 +85,18 @@ export class MatchSim {
 
   /** Number of completed steps; also the index of the next step to run. */
   private steps = 0;
-  /** Remaining timeouts per side. */
-  private readonly timeoutsLeft: [number, number] = [TIMEOUTS_PER_GAME, TIMEOUTS_PER_GAME];
-  /** Team fouls committed this period (resets each period); drives the bonus. */
+  /** Remaining timeouts per side (FIBA: per half + per overtime). */
+  private timeoutsLeft: [number, number] = [TIMEOUTS_FIRST_HALF, TIMEOUTS_FIRST_HALF];
+  /** Team fouls committed this period; drives the bonus. */
   private teamFouls: [number, number] = [0, 0];
+  /** Players disqualified on 5 personal fouls — cannot return. */
+  private readonly fouledOut = new Set<PlayerId>();
+  /** Alternating-possession arrow: the side that gets the next AP (starts Q2–Q4). */
+  private possessionArrow: Side = 0;
   /** How the next possession begins (set by how the current one ends). */
   private startNext: StartType = "live";
+  /** Shot clock for the next possession (24s, or 14s after an offensive rebound). */
+  private nextShotClock = SHOT_CLOCK_SECONDS;
   /** Interventions to drain at the start of the next step, in arrival order. */
   private pending: Intervention[] = [];
   /** Buffer collecting events for the current step. */
@@ -134,6 +144,7 @@ export class MatchSim {
     if (!this.started) {
       this.started = true;
       this.offense = this.rng.chance(0.5) ? 0 : 1;
+      this.possessionArrow = (1 - this.offense) as Side; // loser of the tip gets the first AP
       this.startNext = "live"; // ball tipped at the circle → live
       this.emit({
         type: "tip_off",
@@ -152,17 +163,34 @@ export class MatchSim {
         this.steps++;
         return this.buffer;
       }
+      // Overtime: jump ball at center; personal & team fouls carry over; 1 TO each.
       this.overtimesValue++;
       this.endTarget += OVERTIME_SECONDS;
       this.currentPeriod = this.periodOf(this.clockValue);
-      this.teamFouls = [0, 0]; // team fouls reset each period
-      this.emit({ type: "period_end", text: `Verlängerung! (OT ${this.overtimesValue})` });
+      this.timeoutsLeft = [TIMEOUTS_OVERTIME, TIMEOUTS_OVERTIME];
+      this.offense = this.rng.chance(0.5) ? 0 : 1;
+      this.possessionArrow = (1 - this.offense) as Side;
+      this.startNext = "live";
+      this.emit({
+        type: "tip_off", side: this.offense,
+        text: `Verlängerung ${this.overtimesValue} — Sprungball am Mittelkreis.`,
+        snapshot: this.snap(this.offense, null, null, "tipoff"),
+      });
     } else {
       const p = this.periodOf(this.clockValue);
       if (p !== this.currentPeriod) {
         this.emit({ type: "period_end", text: `Ende von Viertel ${this.currentPeriod}.` });
         this.currentPeriod = p;
-        this.teamFouls = [0, 0];
+        this.teamFouls = [0, 0]; // team fouls reset each regulation quarter
+        if (p === 3) this.timeoutsLeft = [TIMEOUTS_SECOND_HALF, TIMEOUTS_SECOND_HALF]; // second half
+        // Q2–Q4 begin via the alternating-possession arrow (no jump ball).
+        this.offense = this.possessionArrow;
+        this.possessionArrow = (1 - this.possessionArrow) as Side;
+        this.startNext = "inbound_side";
+        this.emit({
+          type: "timeout", side: this.offense,
+          text: `Viertel ${p}: Einwurf ${this.teams[this.offense].teamId} (Ballpfeil).`,
+        });
       }
     }
 
@@ -356,9 +384,11 @@ export class MatchSim {
     const defTeam = this.tactics[def];
 
     const startType = this.startNext;
+    const shotClock = this.nextShotClock; // 24s, or 14s after an offensive rebound
+    this.nextShotClock = SHOT_CLOCK_SECONDS;
     const [lo, hi] = POSSESSION_SECONDS[offTeam.offense];
     let duration = this.rng.range(lo, hi);
-    if (duration > SHOT_CLOCK_SECONDS) duration = SHOT_CLOCK_SECONDS; // 24s shot clock cap
+    if (duration > shotClock) duration = shotClock; // shot clock cap
     const startClock = this.clockValue;
     // Distribute the possession's clock across its phases so the DO streams the
     // keyframes spaced out over real time → continuous, non-choppy movement.
@@ -567,7 +597,29 @@ export class MatchSim {
     const fouler = this.pickWeighted(def, (id) => this.eff(id, "defense"));
     this.box[fouler]!.fouls++;
     this.teamFouls[def]++;
-    return { fouler, bonus: this.teamFouls[def] >= TEAM_FOUL_LIMIT };
+    const bonus = this.teamFouls[def] >= TEAM_FOUL_LIMIT;
+    if (this.box[fouler]!.fouls >= PERSONAL_FOUL_LIMIT) this.foulOut(def, fouler);
+    return { fouler, bonus };
+  }
+
+  /** Disqualify a player on their 5th foul and bring in the freshest substitute. */
+  private foulOut(side: Side, id: PlayerId): void {
+    const idx = this.onCourt[side].indexOf(id);
+    if (idx < 0 || this.fouledOut.has(id)) return;
+    let inIdx = -1;
+    let inFit = -Infinity;
+    this.bench[side].forEach((bid, i) => {
+      if (this.fouledOut.has(bid)) return;
+      const f = this.fitness.get(bid)!;
+      if (f > inFit) { inFit = f; inIdx = i; }
+    });
+    if (inIdx < 0) return; // no substitute available: player stays on (rare)
+    this.fouledOut.add(id);
+    const inId = this.bench[side][inIdx]!;
+    this.onCourt[side][idx] = inId;
+    this.bench[side].splice(inIdx, 1); // disqualified player does NOT return to the bench
+    this.emit({ type: "substitution", side, playerId: inId, relatedPlayerId: id,
+      text: `${this.name(id)} disqualifiziert (5 Fouls) — ${this.name(inId)} kommt.` });
   }
 
   private rebound(off: Side, def: Side): Side {
@@ -579,6 +631,7 @@ export class MatchSim {
     this.box[rebounder]!.rebounds++;
     this.emit({ type: "rebound", side: winSide, playerId: rebounder,
       text: `${winSide === off ? "Offensiv" : "Defensiv"}-Rebound ${this.name(rebounder)}.` });
+    if (winSide === off) this.nextShotClock = SHOT_CLOCK_RESET; // offensive rebound → 14s
     return this.handOff(winSide, "live"); // ball is live off the glass
   }
 

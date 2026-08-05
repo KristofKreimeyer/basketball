@@ -15,7 +15,7 @@ export interface Env {
 /** Real-time between playback ticks. */
 const TICK_MS = 400;
 /** Fixed playback speed (game-seconds per real second). Not client-configurable. */
-const GAME_SPEED = 12;
+const GAME_SPEED = 5;
 /** How many recent ticker lines a late joiner receives / history we retain. */
 const HISTORY_LIMIT = 200;
 
