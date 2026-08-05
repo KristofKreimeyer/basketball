@@ -53,6 +53,17 @@ export interface SnapshotOptions {
   posOf: (id: PlayerId) => Position;
   defenseFormation: ZoneFormation | null;
   offensivePlay: Exclude<OffensivePlay, "auto"> | null;
+  /**
+   * Possession phase:
+   *  "tipoff"     = jump ball at the center circle,
+   *  "inbound"    = inbounding the ball (under own basket, or from the sideline),
+   *  "transition" = bringing the ball up from the backcourt,
+   *  "set"        = in the half-court alignment,
+   *  "play"       = running the set play.
+   */
+  phase: "tipoff" | "inbound" | "transition" | "set" | "play";
+  /** For "inbound": true = sideline inbound (frontcourt), false = under own basket. */
+  inboundSide?: boolean;
 }
 
 /**
@@ -61,13 +72,76 @@ export interface SnapshotOptions {
  * formation for the defense. Positions are normalized 0..1; home attacks x→1.
  */
 export function makeSnapshot(opts: SnapshotOptions): CourtSnapshot {
-  const { rng, clockSeconds, offenseIsHome, ballHolder, posOf, defenseFormation, offensivePlay } = opts;
+  const { rng, clockSeconds, offenseIsHome, ballHolder, posOf, defenseFormation, offensivePlay, phase } = opts;
   const positions: CourtSnapshot["positions"] = [];
 
   const offenseIds = offenseIsHome ? opts.onCourtHome : opts.onCourtAway;
   const defenseIds = offenseIsHome ? opts.onCourtAway : opts.onCourtHome;
   const attackRight = offenseIsHome;
   const xOf = (d: number) => (attackRight ? 1 - d : d);
+
+  // Tip-off: two centers contest at the center circle, the rest ring it.
+  if (phase === "tipoff") {
+    const ring = (ids: PlayerId[], home: boolean) => {
+      ids.forEach((id, i) => {
+        if (i === 4) { // the center jumps at midcourt
+          positions.push({ playerId: id, pos: { x: home ? 0.47 : 0.53, y: 0.5 } });
+        } else {
+          const x = home ? 0.3 + (i % 2) * 0.12 : 0.7 - (i % 2) * 0.12;
+          const y = 0.2 + (i / 3) * 0.6 + rng.range(-0.03, 0.03);
+          positions.push({ playerId: id, pos: { x: clamp01(x), y: clamp01(y) } });
+        }
+      });
+    };
+    ring(opts.onCourtHome, true);
+    ring(opts.onCourtAway, false);
+    return { clockSeconds, positions, ballHolder };
+  }
+
+  // Inbound: offense bunched at the inbound spot (baseline or sideline), one
+  // player out of bounds; defense guards ball-side.
+  if (phase === "inbound") {
+    if (opts.inboundSide) {
+      // Sideline inbound in the frontcourt (e.g. after a common foul).
+      const dBase = 0.35;
+      offenseIds.forEach((id, i) => {
+        const passer = i === 0;
+        const x = xOf(dBase + (i % 3) * 0.06);
+        const y = passer ? -0.02 : 0.1 + (i / 4) * 0.7;
+        positions.push({ playerId: id, pos: { x: clamp01(x), y: clamp01(y) } });
+      });
+      defenseIds.forEach((id, i) => {
+        positions.push({ playerId: id, pos: { x: clamp01(xOf(0.28 + (i % 2) * 0.08)), y: clamp01(0.18 + (i / 4) * 0.6) } });
+      });
+    } else {
+      // Under the team's own basket (deep backcourt), passer on the baseline.
+      offenseIds.forEach((id, i) => {
+        const passer = i === 0;
+        const d = passer ? 0.99 : 0.72 + (i % 3) * 0.08; // near own baseline
+        const y = 0.16 + (i / 4) * 0.68 + rng.range(-0.03, 0.03);
+        positions.push({ playerId: id, pos: { x: clamp01(xOf(d)), y: clamp01(y) } });
+      });
+      defenseIds.forEach((id, i) => {
+        positions.push({ playerId: id, pos: { x: clamp01(xOf(0.6 + (i % 2) * 0.1)), y: clamp01(0.2 + (i / 4) * 0.6) } });
+      });
+    }
+    return { clockSeconds, positions, ballHolder };
+  }
+
+  // Transition: offense advances from its own half; defense retreats to the rim.
+  if (phase === "transition") {
+    offenseIds.forEach((id, i) => {
+      const d = 0.45 + (i % 2) * 0.12 + rng.range(-0.03, 0.03); // deep in the backcourt
+      const y = 0.16 + (i / 4) * 0.68 + rng.range(-0.03, 0.03);
+      positions.push({ playerId: id, pos: { x: clamp01(xOf(d)), y: clamp01(y) } });
+    });
+    defenseIds.forEach((id, i) => {
+      const d = 0.14 + (i % 2) * 0.1 + rng.range(-0.03, 0.03); // back near their basket
+      const y = 0.2 + (i / 4) * 0.6 + rng.range(-0.03, 0.03);
+      positions.push({ playerId: id, pos: { x: clamp01(xOf(d)), y: clamp01(y) } });
+    });
+    return { clockSeconds, positions, ballHolder };
+  }
 
   // Resolve each role's spot, applying the play overrides.
   const spots: Record<Position, Spot> = { ...BASE_SPOTS };

@@ -6,13 +6,22 @@ export const REGULATION_PERIODS = 4;
 export const REGULATION_SECONDS = PERIOD_SECONDS * REGULATION_PERIODS; // 2400
 export const OVERTIME_SECONDS = 300; // 5-minute overtimes
 
+/** FIBA possession/timing limits (seconds). */
+export const SHOT_CLOCK_SECONDS = 24; // a possession may last up to 24s
+export const INBOUND_SECONDS = 5; // time allowed to make the inbound pass
+export const BACKCOURT_SECONDS = 8; // time allowed to advance past half court
+
 /** Base probabilities per possession, before rating/tactic adjustments. */
 export const BASE = {
   turnover: 0.12,
   stealGivenTurnover: 0.55,
   block: 0.055,
   shootingFoul: 0.11,
+  commonFoul: 0.07, // non-shooting defensive foul during a possession
   andOne: 0.06, // foul on a made shot → 1 FT
+  shotClockViolation: 0.012, // 24s expired
+  backcourtViolation: 0.008, // failed to cross half court in 8s
+  inboundViolation: 0.004, // failed to inbound within 5s
   assistGivenMake: 0.62,
   twoPointMake: 0.5,
   threePointMake: 0.36,
@@ -20,6 +29,12 @@ export const BASE = {
   threeAttemptRate: 0.34, // share of shots that are threes
   offensiveReboundBias: 0.62, // defense is favored on the glass (>0.5)
 } as const;
+
+/**
+ * Team fouls per period before the bonus (FIBA): from the 5th team foul in a
+ * period, every defensive foul awards two free throws.
+ */
+export const TEAM_FOUL_LIMIT = 5;
 
 /** Timeouts each team may call per game. */
 export const TIMEOUTS_PER_GAME = 6;
